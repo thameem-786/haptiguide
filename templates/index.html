@@ -124,9 +124,21 @@
           <div class="map-titlebar">
             <b>Indoor Map — MCET ECE Block</b>
             <div class="map-toolbar-actions">
-              <button type="button" class="map-action-btn" id="toggleObstacleMode" title="Click map to place a temporary obstacle">+ Obstacle</button>
-              <button type="button" class="map-action-btn" id="clearObstaclesBtn" title="Clear temporary obstacles">Clear</button>
-              <button type="button" class="map-action-btn" id="resetMapViewBtn" title="Reset pan and zoom">Reset</button>
+              <div class="map-tool-group" role="group" aria-label="Map view controls">
+                <button type="button" class="map-tool-btn" id="centerOnUserBtn" title="Centre the map on your position" aria-label="Centre on my position">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4"/><circle cx="12" cy="12" r="7.6"/></svg>
+                  <span>Me</span>
+                </button>
+                <button type="button" class="map-tool-btn" id="fitRouteBtn" title="Zoom to fit the planned route" aria-label="Fit route in view">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/><path d="M8 16l3-4 2 2 3-5"/></svg>
+                  <span>Route</span>
+                </button>
+                <button type="button" class="map-tool-btn" id="resetMapViewBtn" title="Reset pan and zoom" aria-label="Reset map view">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.6-5.9"/><path d="M4 4v4.5h4.5"/></svg>
+                  <span>Reset</span>
+                </button>
+                <span class="map-zoom-readout" id="mapZoomReadout" title="Current zoom level" aria-live="polite">100%</span>
+              </div>
               <label>Floor
                 <select id="floorSelect"><option>Floor 2</option><option>Floor 1</option><option>Ground Floor</option></select>
               </label>
@@ -406,7 +418,7 @@
       </div>
       <div id="mapPageSlot" style="margin-bottom:12px"></div>
       <p style="font-size:12px;color:var(--text-muted);text-align:center;padding:8px 0 4px">
-        💡 <b>Tip:</b> Click any room on the map to set destination, drag to pan, or click <b>+ Obstacle</b> to test dynamic A* rerouting.
+        💡 <b>Tip:</b> Click any room on the map to set destination, drag or scroll to pan &amp; zoom, and use <b>Me</b> / <b>Route</b> to jump to your position or the planned path. Obstacles detected by the ESP32 or camera trigger A* rerouting automatically.
       </p>
     </div><!-- #page-map -->
 

@@ -1726,28 +1726,59 @@ body.reduced-motion *::after {
   touch-action: none;
 }
 .map-stage.is-panning { cursor: grabbing; }
-.map-stage.is-obstacle-mode { cursor: crosshair; }
 
 .map-toolbar-actions {
   display: flex;
   align-items: center;
   gap: 8px;
 }
-.map-action-btn {
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  background: rgba(255, 255, 255, 0.1);
-  color: #fff;
+.map-tool-group {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 10px;
+  backdrop-filter: blur(6px);
+}
+.map-tool-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  background: transparent;
+  color: #e6efff;
   border-radius: 7px;
   padding: 5px 10px;
   font-size: 11px;
   font-weight: 600;
+  letter-spacing: 0.2px;
   cursor: pointer;
-  transition: background var(--t-fast), border-color var(--t-fast);
+  transition: background var(--t-fast), color var(--t-fast), transform var(--t-fast);
 }
-.map-action-btn:hover { background: rgba(255, 255, 255, 0.2); }
-.map-action-btn.active {
-  background: #ef4444;
-  border-color: #f87171;
+.map-tool-btn svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.map-tool-btn:hover { background: rgba(255, 255, 255, 0.16); color: #fff; }
+.map-tool-btn:active { transform: scale(0.96); }
+.map-tool-btn:focus-visible { outline: 2px solid #93c5fd; outline-offset: 1px; }
+.map-zoom-readout {
+  min-width: 44px;
+  margin-left: 2px;
+  padding: 4px 8px;
+  border-left: 1px solid rgba(255, 255, 255, 0.18);
+  font-size: 11px;
+  font-weight: 700;
+  text-align: center;
+  color: #bcd3f7;
+  font-variant-numeric: tabular-nums;
 }
 
 /* Flowing dashed route animation */
@@ -2171,8 +2202,10 @@ body.theme-dark .lv-input {
   }
   .map-toolbar-actions {
     flex-wrap: wrap;
-    gap: 4px;
+    gap: 6px;
   }
+  .map-tool-btn span { display: none; }
+  .map-tool-btn { padding: 7px 9px; }
   .map-titlebar {
     height: auto;
     min-height: 42px;

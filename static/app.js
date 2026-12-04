@@ -395,9 +395,7 @@ function applyFloor(floorName) {
       rect.setAttribute("y", r.y);
       rect.setAttribute("width", r.w);
       rect.setAttribute("height", r.h);
-      rect.addEventListener("click", () => {
-        if (!obstaclePlaceMode) setDestination(r.key);
-      });
+      rect.addEventListener("click", () => setDestination(r.key));
       targets.appendChild(rect);
     });
   }
@@ -594,14 +592,11 @@ on("destinationSelect", "change", e => setDestination(e.target.value));
 on("destinationSelectMap", "change", e => setDestination(e.target.value));
 
 qsa("#roomClickTargets [data-destination]").forEach(el => {
-  el.addEventListener("click", () => {
-    if (obstaclePlaceMode) return;
-    setDestination(el.dataset.destination);
-  });
+  el.addEventListener("click", () => setDestination(el.dataset.destination));
 });
 
 /* ══════════════════════════════════════════════════════════════════════
-   5. MAP PANNING, ZOOMING & DYNAMIC OBSTACLE PLACEMENT
+   5. MAP PANNING & ZOOMING
    ══════════════════════════════════════════════════════════════════════ */
 let zoom = 1;
 let panX = 0;
@@ -609,52 +604,84 @@ let panY = 0;
 let isPanning = false;
 let panStartX = 0;
 let panStartY = 0;
-let obstaclePlaceMode = false;
+
+const ZOOM_MIN = 0.8;
+const ZOOM_MAX = 3;
+const MAP_VB = { w: 1536, h: 880 };
+
+function updateZoomReadout() {
+  const el = $("mapZoomReadout");
+  if (el) el.textContent = Math.round(zoom * 100) + "%";
+}
 
 function applyMapTransform() {
   const svg = $("floorMap");
   if (!svg) return;
   svg.style.transform = `translate(${panX}px, ${panY}px) scale(${zoom})`;
+  updateZoomReadout();
 }
 
-on("zoomIn", "click", () => { zoom = Math.min(2.2, +(zoom + 0.15).toFixed(2)); applyMapTransform(); });
-on("zoomOut", "click", () => { zoom = Math.max(0.8, +(zoom - 0.15).toFixed(2)); applyMapTransform(); });
+function setZoom(z) {
+  zoom = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, +z.toFixed(2)));
+  applyMapTransform();
+}
+
+/* Convert a floor-plan (viewBox) point to element-local pixels, honouring the
+   svg's "meet" letterboxing, so we can pan/zoom precisely onto it. */
+function mapPointToLocal(x, y) {
+  const svg = $("floorMap");
+  const W = svg.clientWidth, H = svg.clientHeight;
+  const s0 = Math.min(W / MAP_VB.w, H / MAP_VB.h);
+  return {
+    W, H, s0,
+    px: (W - MAP_VB.w * s0) / 2 + x * s0,
+    py: (H - MAP_VB.h * s0) / 2 + y * s0,
+  };
+}
+
+function focusMapOn(x, y, targetZoom = zoom) {
+  const svg = $("floorMap");
+  if (!svg) return;
+  zoom = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, +targetZoom.toFixed(2)));
+  const { W, H, px, py } = mapPointToLocal(x, y);
+  panX = -zoom * (px - W / 2);
+  panY = -zoom * (py - H / 2);
+  applyMapTransform();
+}
+
+on("zoomIn",  "click", () => setZoom(zoom + 0.2));
+on("zoomOut", "click", () => setZoom(zoom - 0.2));
 on("resetMapViewBtn", "click", () => { zoom = 1; panX = 0; panY = 0; applyMapTransform(); });
 
-on("toggleObstacleMode", "click", () => {
-  obstaclePlaceMode = !obstaclePlaceMode;
-  const btn = $("toggleObstacleMode");
+on("centerOnUserBtn", "click", () => {
+  focusMapOn(userPos[0], userPos[1], Math.max(zoom, 1.6));
+  setMapStatus("Centred on your position");
+});
+
+on("fitRouteBtn", "click", () => {
+  const pts = activeRoute && activeRoute.points;
+  if (!pts || !pts.length) { notify("Select a destination first to fit the route."); return; }
+  const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+  const minX = Math.min(...xs), maxX = Math.max(...xs);
+  const minY = Math.min(...ys), maxY = Math.max(...ys);
+  const svg = $("floorMap");
+  const { W, H, s0 } = mapPointToLocal(0, 0);
+  const bw = Math.max((maxX - minX) * s0, 120);
+  const bh = Math.max((maxY - minY) * s0, 120);
+  const z = Math.min(W * 0.82 / bw, H * 0.82 / bh, 2.2);
+  focusMapOn((minX + maxX) / 2, (minY + maxY) / 2, Math.max(1, z));
+  setMapStatus("Route fitted to view");
+});
+
+/* Ctrl/⌘ or plain wheel over the map zooms smoothly */
+(function initWheelZoom() {
   const stage = $("mapStage");
-  if (btn) btn.classList.toggle("active", obstaclePlaceMode);
-  if (stage) stage.classList.toggle("is-obstacle-mode", obstaclePlaceMode);
-  notify(obstaclePlaceMode ? "Click anywhere on the map to place a dynamic obstacle." : "Obstacle placement mode off.");
-});
-
-on("clearObstaclesBtn", "click", async () => {
-  try {
-    const res = await fetch("/api/obstacles/update", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "clear" }),
-    });
-    const data = await res.json();
-    renderObstacles([]);
-    if (data.navigation && data.navigation.route) {
-      activeRoute = data.navigation.route;
-      renderMapRoutes(activeRoute, null, null);
-      updateNavInfoFromRoute(activeRoute);
-    } else {
-      fetch("/api/floors").then(r => r.json()).then(d => {
-  if (d && d.ok && d.floors) FLOORS_META = d.floors;
-}).catch(() => {});
-
-setDestination(currentDestination, true);
-    }
-    notify("Temporary obstacles cleared.");
-  } catch (err) {
-    notify("Failed to clear obstacles.");
-  }
-});
+  if (!stage) return;
+  stage.addEventListener("wheel", e => {
+    e.preventDefault();
+    setZoom(zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1));
+  }, { passive: false });
+})();
 
 (function initMapInteractions() {
   const stage = $("mapStage");
@@ -663,14 +690,6 @@ setDestination(currentDestination, true);
 
   stage.addEventListener("pointerdown", e => {
     if (e.target.closest(".map-zoom") || e.target.closest(".map-legend")) return;
-    if (obstaclePlaceMode) {
-      const pt = svg.createSVGPoint();
-      pt.x = e.clientX;
-      pt.y = e.clientY;
-      const svgPt = pt.matrixTransform(svg.getScreenCTM().inverse());
-      placeObstacleAt(svgPt.x, svgPt.y);
-      return;
-    }
     isPanning = true;
     panStartX = e.clientX - panX;
     panStartY = e.clientY - panY;
@@ -690,42 +709,6 @@ setDestination(currentDestination, true);
     stage.classList.remove("is-panning");
   });
 })();
-
-async function placeObstacleAt(x, y) {
-  try {
-    const res = await fetch("/api/obstacles/update", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ x, y, radius_px: 20, ttl_s: 30, source: "map" }),
-    });
-    const data = await res.json();
-    if (!res.ok || !data.ok) throw new Error(data.error || "Obstacle failed");
-
-    renderObstacles(data.obstacles || []);
-    if (data.reroute) {
-      if (data.reroute.ok) {
-        activeRoute = data.reroute.route;
-        walkSegIdx = 0;
-        walkSegT = 0;
-        walkCompleted = false;
-        renderMapRoutes(activeRoute, data.navigation.blocked_route, data.navigation.alternative_route);
-        updateNavInfoFromRoute(activeRoute);
-        setMapStatus("Dynamic Rerouting · Alternative A* path active");
-        if (settings.obstacleAlert) notify("Obstacle on route! Dynamic A* reroute calculated.");
-      } else {
-        stopWalkPreview();
-        renderMapRoutes(null, data.navigation.blocked_route, null);
-        updateDirectionUI("PATH_BLOCKED", "Path Blocked — Stop", "No safe alternative route", "—", "—");
-        setMapStatus("EMERGENCY STOP · No safe path available");
-        if (settings.obstacleAlert) notify("🛑 Path completely blocked! Emergency stop.");
-      }
-    } else {
-      notify("Obstacle placed on map.");
-    }
-  } catch (err) {
-    notify("Error placing obstacle: " + err.message);
-  }
-}
 
 /* ══════════════════════════════════════════════════════════════════════
    6. ANIMATED HUMAN USER POSITION & NAVIGATION SIMULATION / PREVIEW

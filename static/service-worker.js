@@ -1,7 +1,7 @@
 /* ==========================================================================
    HaptiGuide AI — Service Worker (PWA Offline & Caching)
    ========================================================================== */
-const CACHE_NAME = "haptiguide-v1";
+const CACHE_NAME = "haptiguide-v2";
 const STATIC_ASSETS = [
   "/",
   "/manifest.json",
