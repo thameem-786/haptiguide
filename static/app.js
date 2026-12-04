@@ -1,445 +1,33 @@
-/* ==========================================================================
-   HaptiGuide AI — Complete Functional Dashboard & Navigation Frontend
-   - Live Settings store synced with localStorage + Flask /api/settings
-   - Backend A* routing, dynamic obstacle rerouting & SSE real-time events
-   - Shared interactive MCET ECE Map (Dashboard + Map & Navigation page)
-   - Animated human user avatar + directional & stairs animations
-   - 8-cue Animated Haptic Feedback Guide with real ESP32 ack status
-   ========================================================================== */
-
-"use strict";
-
-/* ── Helpers ──────────────────────────────────────────────────────────── */
 const $ = id => document.getElementById(id);
 const on = (id, evt, fn) => { const el = $(id); if (el) el.addEventListener(evt, fn); };
-const qs = (sel, ctx = document) => ctx.querySelector(sel);
-const qsa = (sel, ctx = document) => [...ctx.querySelectorAll(sel)];
 
-async function safeJson(res) {
-  const ct = res.headers.get("content-type") || "";
-  if (!ct.includes("application/json")) {
-    const txt = await res.text();
-    throw new Error(`Server returned HTTP ${res.status} (non-JSON). Restart Flask & hard-refresh (Ctrl+Shift+R).`);
-  }
-  return res.json();
-}
-
-/* ── Toast ────────────────────────────────────────────────────────────── */
+const toast = $("toast");
 let toastTimer;
 function notify(message) {
-  const toast = $("toast");
   if (!toast) return;
-  toast.textContent = message;
+  toast.textContent = message; // plain text node only, no element churn per call
   toast.classList.add("show");
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => toast.classList.remove("show"), 3200);
+  toastTimer = setTimeout(() => toast.classList.remove("show"), 2800);
 }
-
-/* ══════════════════════════════════════════════════════════════════════
-   1. CENTRALIZED SETTINGS STORE (live UI + localStorage + Flask sync)
-   ══════════════════════════════════════════════════════════════════════ */
-const SETTINGS_KEY = "haptiguide_settings_v2";
-const DEFAULT_SETTINGS = {
-  theme: "glass",
-  glassIntensity: 75,
-  cardOpacity: 72,
-  animations: true,
-  reducedMotion: false,
-  transitionSpeed: "normal",
-  pollInterval: 1500,
-  connectionTimeout: 5000,
-  vibrationIntensity: 80,
-  pulseDuration: 300,
-  turnPreviewDist: 5,
-  obstacleAlert: true,
-  disconnectAlert: true,
-  batteryAlert: true,
-  batteryThreshold: 20,
-  dateFormat: "short",
-  clockFormat: "12",
-};
-
-let settings = { ...DEFAULT_SETTINGS };
-let connected = false;
-let navigating = false;
-let hapticsOn = true;
-
-function loadLocalSettings() {
-  try {
-    const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY));
-    if (saved && typeof saved === "object") settings = { ...DEFAULT_SETTINGS, ...saved };
-  } catch { /* ignore */ }
-}
-
-function saveLocalSettings() {
-  try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch { /* ignore */ }
-}
-
-function applySettingsVisuals() {
-  const root = document.documentElement;
-  const body = document.body;
-
-  // Theme
-  body.classList.remove("theme-light", "theme-dark", "theme-glass");
-  body.classList.add(`theme-${settings.theme || "glass"}`);
-
-  // Glass blur intensity (0..100 -> 0px..22px)
-  const blurPx = Math.round((settings.glassIntensity / 100) * 22);
-  root.style.setProperty("--glass-blur", `${blurPx}px`);
-
-  // Card opacity (40..100)
-  const op = (settings.cardOpacity / 100).toFixed(2);
-  if (settings.theme === "dark") {
-    root.style.setProperty("--card-bg", `rgba(20, 36, 59, ${op})`);
-  } else {
-    root.style.setProperty("--card-bg", `rgba(255, 255, 255, ${op})`);
-  }
-
-  // Animations & Reduced Motion
-  const sysReduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const disableAnim = !settings.animations || settings.reducedMotion || sysReduced;
-  body.classList.toggle("no-animations", !settings.animations);
-  body.classList.toggle("reduced-motion", Boolean(settings.reducedMotion || sysReduced));
-
-  if (disableAnim) {
-    root.style.setProperty("--t-fast", "0ms");
-    root.style.setProperty("--t-normal", "0ms");
-    root.style.setProperty("--t-slow", "0ms");
-    root.style.setProperty("--t-page", "0ms");
-  } else {
-    const map = {
-      fast:   { fast: "90ms",  normal: "140ms", slow: "220ms", page: "180ms" },
-      normal: { fast: "150ms", normal: "220ms", slow: "350ms", page: "320ms" },
-      slow:   { fast: "250ms", normal: "380ms", slow: "520ms", page: "460ms" },
-    }[settings.transitionSpeed || "normal"];
-    root.style.setProperty("--t-fast", map.fast);
-    root.style.setProperty("--t-normal", map.normal);
-    root.style.setProperty("--t-slow", map.slow);
-    root.style.setProperty("--t-page", map.page);
-  }
-
-  // Update live value badges & Haptic Guide readouts
-  if ($("valGlass")) $("valGlass").textContent = `${settings.glassIntensity}%`;
-  if ($("valOpacity")) $("valOpacity").textContent = `${settings.cardOpacity}%`;
-  if ($("valIntensity")) $("valIntensity").textContent = `${settings.vibrationIntensity}%`;
-  if ($("hapticGuideIntensity")) $("hapticGuideIntensity").textContent = `${settings.vibrationIntensity}%`;
-  if ($("hapticGuideDuration")) $("hapticGuideDuration").textContent = `${settings.pulseDuration} ms`;
-
-  updateClock();
-}
-
-function populateSettingsControls() {
-  const setVal = (id, v) => { const el = $(id); if (el) el.value = v; };
-  const setChk = (id, v) => { const el = $(id); if (el) el.checked = Boolean(v); };
-
-  setVal("settingTheme", settings.theme);
-  setVal("settingGlass", settings.glassIntensity);
-  setVal("settingOpacity", settings.cardOpacity);
-  setChk("settingAnimations", settings.animations);
-  setChk("settingReducedMotion", settings.reducedMotion);
-  setVal("settingTransitionSpeed", settings.transitionSpeed);
-  setVal("settingPollInterval", settings.pollInterval);
-  setVal("settingTimeout", settings.connectionTimeout);
-  setVal("settingIntensity", settings.vibrationIntensity);
-  setVal("settingPulseDuration", settings.pulseDuration);
-  setVal("settingTurnPreview", settings.turnPreviewDist);
-  setChk("settingObstacleAlert", settings.obstacleAlert);
-  setChk("settingDisconnectAlert", settings.disconnectAlert);
-  setChk("settingBatteryAlert", settings.batteryAlert);
-  setVal("settingBatteryThreshold", settings.batteryThreshold);
-  setVal("settingDateFormat", settings.dateFormat);
-  setVal("settingClockFormat", settings.clockFormat);
-  applySettingsVisuals();
-}
-
-function updateHapticAckUI(ackStatus, espOnline) {
-  const badges = [$("hapticAckBadge"), $("hapticSyncStatus")];
-  badges.forEach(el => {
-    if (!el) return;
-    el.classList.remove("pending", "acknowledged", "offline");
-    if (!espOnline) {
-      el.classList.add("offline");
-      el.textContent = "ESP32 Offline — Not Applied";
-    } else if (ackStatus === "pending") {
-      el.classList.add("pending");
-      el.textContent = "Sent to ESP32 — Awaiting Ack";
-    } else if (ackStatus === "acknowledged") {
-      el.classList.add("acknowledged");
-      el.textContent = "Acknowledged by ESP32";
-    } else {
-      el.textContent = "ESP32 Ready (Idle)";
-    }
-  });
-}
-
-let _syncTimer = null;
-async function syncSettingsToBackend(showToast = false) {
-  try {
-    const res = await fetch("/api/settings", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(settings),
-    });
-    const data = await res.json();
-    if (!res.ok || !data.ok) throw new Error(data.error || "Settings sync failed");
-    if (data.haptic_sync) {
-      updateHapticAckUI(data.haptic_sync.status, data.esp32_online);
-    }
-    if (showToast) {
-      const badge = $("settingsSavedBadge");
-      if (badge) {
-        badge.classList.add("visible");
-        setTimeout(() => badge.classList.remove("visible"), 2500);
-      }
-      notify(data.esp32_online
-        ? "Settings saved & queued for ESP32."
-        : "Settings saved locally & on server (ESP32 offline).");
-    }
-  } catch (err) {
-    if (showToast) notify("Failed to save settings to server: " + err.message);
-  }
-}
-
-function bindLiveSetting(id, key, type = "str", syncBackend = false) {
-  const el = $(id);
-  if (!el) return;
-  const handler = () => {
-    if (type === "bool") settings[key] = el.checked;
-    else if (type === "num") settings[key] = Number(el.value);
-    else settings[key] = el.value;
-
-    saveLocalSettings();
-    applySettingsVisuals();
-
-    if (key === "pollInterval") updatePollInterval();
-    if (syncBackend) {
-      clearTimeout(_syncTimer);
-      _syncTimer = setTimeout(() => syncSettingsToBackend(false), 200);
-    }
-  };
-  el.addEventListener("input", handler);
-  el.addEventListener("change", handler);
-}
-
-function initSettingsBindings() {
-  bindLiveSetting("settingTheme", "theme", "str", true);
-  bindLiveSetting("settingGlass", "glassIntensity", "num", true);
-  bindLiveSetting("settingOpacity", "cardOpacity", "num", true);
-  bindLiveSetting("settingAnimations", "animations", "bool", true);
-  bindLiveSetting("settingReducedMotion", "reducedMotion", "bool", true);
-  bindLiveSetting("settingTransitionSpeed", "transitionSpeed", "str", true);
-  bindLiveSetting("settingPollInterval", "pollInterval", "num", true);
-  bindLiveSetting("settingTimeout", "connectionTimeout", "num", true);
-  bindLiveSetting("settingIntensity", "vibrationIntensity", "num", true);
-  bindLiveSetting("settingPulseDuration", "pulseDuration", "num", true);
-  bindLiveSetting("settingTurnPreview", "turnPreviewDist", "num", true);
-  bindLiveSetting("settingObstacleAlert", "obstacleAlert", "bool", true);
-  bindLiveSetting("settingDisconnectAlert", "disconnectAlert", "bool", true);
-  bindLiveSetting("settingBatteryAlert", "batteryAlert", "bool", true);
-  bindLiveSetting("settingBatteryThreshold", "batteryThreshold", "num", true);
-  bindLiveSetting("settingDateFormat", "dateFormat", "str", true);
-  bindLiveSetting("settingClockFormat", "clockFormat", "str", true);
-
-  on("saveSettingsBtn", "click", () => {
-    saveLocalSettings();
-    applySettingsVisuals();
-    syncSettingsToBackend(true);
-  });
-
-  on("resetSettingsBtn", "click", () => {
-    settings = { ...DEFAULT_SETTINGS };
-    saveLocalSettings();
-    populateSettingsControls();
-    updatePollInterval();
-    syncSettingsToBackend(true);
-    notify("Settings reset to defaults.");
-  });
-}
-
-/* ══════════════════════════════════════════════════════════════════════
-   2. CLOCK
-   ══════════════════════════════════════════════════════════════════════ */
 function updateClock() {
   const now = new Date();
-  const dateOpts = settings.dateFormat === "long"
-    ? { weekday: "long", day: "numeric", month: "long", year: "numeric" }
-    : { weekday: "short", day: "2-digit", month: "short", year: "numeric" };
-  if ($("dateText")) $("dateText").textContent = now.toLocaleDateString("en-US", dateOpts);
-  if ($("timeText")) $("timeText").textContent = now.toLocaleTimeString("en-US", {
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: settings.clockFormat === "12",
-  });
+  if ($("dateText")) $("dateText").textContent = now.toLocaleDateString("en-US", {weekday:"short", day:"2-digit", month:"short", year:"numeric"});
+  if ($("timeText")) $("timeText").textContent = now.toLocaleTimeString("en-US", {hour:"2-digit", minute:"2-digit"});
 }
-setInterval(updateClock, 15000);
+updateClock();
+setInterval(updateClock, 30000);
 
-/* ══════════════════════════════════════════════════════════════════════
-   3. MULTI-PAGE NAVIGATION + SHARED MAP DOCKING
-   ══════════════════════════════════════════════════════════════════════ */
-const PAGE_MAP = {
-  dashboard:   "page-dashboard",
-  map:         "page-map",
-  destination: "page-destination",
-  liveview:    "page-liveview",
-  device:      "page-device",
-  trips:       "page-trips",
-  manual:      "page-manual",
-  settings:    "page-settings",
-};
-
-let currentPage = "dashboard";
-
-function positionIndicator(activeBtn) {
-  const indicator = $("sidebarIndicator");
-  if (!indicator || !activeBtn) return;
-  indicator.style.top = activeBtn.offsetTop + "px";
-}
-
-function dockMapForPage(pageKey) {
-  const mapCard = $("sharedMapCard");
-  if (!mapCard) return;
-  if (pageKey === "map" && $("mapPageSlot")) {
-    $("mapPageSlot").appendChild(mapCard);
-  } else if ($("dashboardMapSlot")) {
-    $("dashboardMapSlot").appendChild(mapCard);
-  }
-}
-
-function navigateTo(pageKey) {
-  if (!PAGE_MAP[pageKey]) return;
-  currentPage = pageKey;
-
-  dockMapForPage(pageKey);
-
-  qsa(".page-section").forEach(sec => sec.classList.remove("active"));
-  const target = $(PAGE_MAP[pageKey]);
-  if (target) target.classList.add("active");
-
-  qsa(".nav-item").forEach(btn => {
-    const isActive = btn.dataset.page === pageKey;
-    btn.classList.toggle("active", isActive);
-    if (isActive) positionIndicator(btn);
-  });
-  qsa(".mobile-nav-item").forEach(btn => {
-    btn.classList.toggle("active", btn.dataset.page === pageKey);
-  });
-
-  const content = qs(".content");
-  if (content) content.scrollTo({ top: 0, behavior: settings.animations ? "smooth" : "auto" });
-
-  if (pageKey === "destination") buildDestinationGrid();
-  if (pageKey === "trips") fetchAndRenderTrips();
-  if (pageKey === "settings") populateSettingsControls();
-}
-
-qsa(".nav-item").forEach(btn => btn.addEventListener("click", () => navigateTo(btn.dataset.page)));
-qsa(".mobile-nav-item").forEach(btn => btn.addEventListener("click", () => navigateTo(btn.dataset.page)));
-
-/* ══════════════════════════════════════════════════════════════════════
-   4. DESTINATIONS & BACKEND A* ROUTING
-   ══════════════════════════════════════════════════════════════════════ */
-const DESTINATIONS_DEFAULT = {
-  e201:    "Communication Lab (E201)",
-  e202:    "VLSI Lab (E202)",
-  e203:    "Embedded Lab (E203)",
-  male:    "Restroom (Male)",
-  e204:    "Electronics Lab (E204)",
-  e205:    "Faculty Room (E205)",
-  lift:    "Lift",
-  stairs1: "Staircase (ST-1)",
-  stairs2: "Staircase (ST-2)",
-  e206:    "Classroom (E206)",
-  e207:    "Project Lab (E207)",
-  e208:    "Seminar Hall (E208)",
-  female:  "Restroom (Female)",
-  open:    "Open Area",
-};
-
-let FLOORS_META = null;
-let currentFloor = "Floor 2";
-let DESTINATIONS = { ...DESTINATIONS_DEFAULT };
-let START_POS = [420, 640];
+let connected = false;
+let navigating = false;
+let demoFrame = 0, demoLastTime = 0, demoDistance = 0, demoRoute = null, lastHapticDirection = null;
+const DEMO_SPEED_PX_S = 30;
+let hapticsOn = true;
+let zoom = 1;
 let currentDestination = ($("destinationSelect") && $("destinationSelect").value) || "e204";
-let activeRoute = null;
-let userPos = [...START_POS];
-let userHeading = 0;
 
-function applyFloor(floorName) {
-  if (!FLOORS_META || !FLOORS_META[floorName]) return;
-  const f = FLOORS_META[floorName];
-  currentFloor = floorName;
-  DESTINATIONS = { ...f.destinations };
-  START_POS = [...f.start];
-
-  stopWalkPreview();
-  walkSegIdx = 0;
-  walkSegT = 0;
-  walkCompleted = false;
-  setUserAvatar(START_POS[0], START_POS[1], 0);
-  if ($("walkProgressText")) $("walkProgressText").textContent = "At Start";
-
-  // Swap floor plan image
-  const imgEl = $("floorMapImage");
-  if (imgEl) {
-    imgEl.setAttribute("href", f.image);
-  }
-
-  // Rebuild clickable room targets
-  const targets = $("roomClickTargets");
-  if (targets && Array.isArray(f.rects)) {
-    targets.innerHTML = "";
-    f.rects.forEach(r => {
-      const rect = document.createElementNS("http://www.w3.org/2000/svg", "rect");
-      rect.setAttribute("data-destination", r.key);
-      rect.setAttribute("x", r.x);
-      rect.setAttribute("y", r.y);
-      rect.setAttribute("width", r.w);
-      rect.setAttribute("height", r.h);
-      rect.addEventListener("click", () => setDestination(r.key));
-      targets.appendChild(rect);
-    });
-  }
-
-  // Rebuild destination dropdowns
-  const keys = Object.keys(DESTINATIONS);
-  const defaultKey = DESTINATIONS[currentDestination] ? currentDestination : keys[0];
-  ["destinationSelect", "destinationSelectMap"].forEach(selId => {
-    const sel = $(selId);
-    if (!sel) return;
-    sel.innerHTML = keys.map(k => `<option value="${k}">${DESTINATIONS[k]}</option>`).join("");
-    sel.value = defaultKey;
-  });
-
-  if (currentPage === "destination") buildDestinationGrid();
-  if ($("algoLabel")) $("algoLabel").textContent = `A* 4-dir Manhattan · MCET ECE ${floorName}`;
-  setDestination(defaultKey, true);
-  notify(`Switched map to ${floorName}`);
-}
-
-function buildDestinationGrid() {
-  const grid = $("destinationGrid");
-  if (!grid) return;
-  grid.innerHTML = "";
-  Object.entries(DESTINATIONS).forEach(([key, name]) => {
-    const btn = document.createElement("button");
-    btn.style.cssText = `
-      padding:12px 14px; border:1px solid var(--card-border);
-      border-radius:12px; background:var(--card-bg);
-      cursor:pointer; text-align:left; font-size:13px; font-weight:600;
-      color:var(--text); transition:background .2s,border-color .2s,transform .15s;
-      display:flex; align-items:center; gap:10px;
-    `;
-    btn.innerHTML = `<span style="font-size:18px">📍</span><span>${name}</span>`;
-    btn.addEventListener("click", () => {
-      setDestination(key);
-      if ($("destinationSelect")) $("destinationSelect").value = key;
-      if ($("destinationSelectMap")) $("destinationSelectMap").value = key;
-      navigateTo("map");
-    });
-    grid.appendChild(btn);
-  });
-}
-
+// The status dot element is created once and reused — it was previously
+// rebuilt on every call (map status updates happen every telemetry poll).
 let _mapStatusDot = null;
 function setMapStatus(text) {
   const el = $("mapStatus");
@@ -448,1302 +36,564 @@ function setMapStatus(text) {
   el.replaceChildren(_mapStatusDot, " " + text);
 }
 
-function pathD(points) {
-  if (!points || !points.length) return "";
-  return points.map((p, i) => (i ? "L" : "M") + p[0].toFixed(1) + " " + p[1].toFixed(1)).join(" ");
+/* ======================================================================
+ * ROUTING  (shortest path on the real floor-plan pixels)
+ * ----------------------------------------------------------------------
+ * The old version used a hand-traced node graph. Its Faculty Room (E205)
+ * route went up to the north corridor, left, down, then diagonally through
+ * the wall, which is both longer and wrong. The graph is gone.
+ *
+ * Instead, a walkability grid was generated from floorplan.png itself:
+ *   - walls, pillars and the courtyard lawn are blocked,
+ *   - door openings, corridors and room interiors are free,
+ *   - walls are inflated by ~9 px so the path keeps clear of them.
+ * Theta* (any-angle A*) then finds the true shortest path through free
+ * space, so a route can never cross a wall and always uses the nearest door.
+ *
+ * Coordinates are in the floor-plan image's 1536 x 1024 pixel system.
+ * GRID_B64 is a bit-packed 384 x 256 grid, one cell = 4 px, row-major,
+ * 1 = walkable. If you edit floorplan.png, regenerate it.
+ * ====================================================================== */
+// <ROUTING>
+const CELL = 4, GW = 384, GH = 256;
+const START = [420, 640];              // "Your Position" (corridor outside Classroom E206)
+const PX_PER_METER = 36;               // ASSUMPTION: ~1 m door = ~36 px. Calibrate to your building.
+const WALK_SPEED_MPS = 0.8;            // comfortable assistive-walking speed
+const GRID_B64 = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP//gAAAAAH///AAAAAAAH///AAAAAAAAAD//8AAAAH///+AAAAAAA/+AAAAAAAAAP//gAAAAAH///AAAAAAAH///AAAAAAAAAB//8AAAAH///+AAAAAAA/+AAAAAAAAAP//gAAAAAH///AAAAAAAH///AAAAAAAAAA//8AAAAH///+AAAAAAA/+AAAAAAAAAf//wAAAAAH///AAAAAAAH///AAAAAAAAAA//8AAAAH////AAAAAAB/+AAAAAAAAAf//wAAAAAP///gAAAAAAP///gAAAAAAAAA//+AAAAP////AAAAAAB//AAAAAAAB/////8Af//////////8Af////////////8A//////////////4AP//////gAAAAB/////4Af//////////8Af////////////8A//////////////4AP//////gAAAAB/////4Af//////////8Af////////////8A//////////////4AP//////gAAAAB/////8Af//////////8Af////////////8A//////////////4AP//////gAAAAB/////8Af//////////8Af////////////8A//////////////4AP//////gAAAAB/////8Af//////////8Af////////////8A//////////////4AP//////gAAAAB/////8Af//////////8Af////////////8A//////////////4AP//////gAAAAB/////4Af//////////8Af////////////8A//////////////4AP//////gAAAAB/////8Af//////////8Af////////////8A//////////////4AP//////gAAAAB/////4Af//////////8Af////////////8A//////////////4AP//////gAAAAB/////4Af//////////8Af////////////8A//////////////4AP//////gAAAAB/////4Af//////////8Af////////////8A//////////////4AP//////gAAAAB/////4Af//////////8Af////////////8A//////////////4AP//////gAAAAB/////4Af//////////8Af////////////8A//////////////4AP//////gAAAAB/////4Af//////////8Af////////////8A//////////////4AP//////gAAAAB/////4Af//////////8Af////////////8A//////////////4AP//////gAAAAB/////4Af//////////8Af////////////8A//////////////4AP//////gAAAAB/////4Af//////////8Af////////////8A//////////////4AP//////gAAAAB/////8Af//////////8Af////////////8A//////////////4AP//////gAAAAB/////8Af//////////8Af////////////8A//////////////4AP//////gAAAAB/////8Af//////////8Af////////////8A//////////////4AP//////gAAAAB/////8Af//////////8Af////////////8A//////////////4AP//////gAAAAB/////8Af//////////8Af////////////8A//////////////4AP//////gAAAAB/////8Af//////////8Af////////////8A//////////////4AP//////gAAAAB/////8Af//////////8Af////////////8A//////////////4Af//////gAAAAB/////8Af//////////8Af////////////8A//////////////4Af//////gAAAAB/////8Af//////////8Af////////////8A//////////////4A///////gAAAAB/////8Af//////////8Af////////////8A//////////////4A///////gAAAAB/////8Af//////////8Af////////////8A//////////////4A///////gAAAAB/////8Af//////////8Af////////////8A//////////////4A///////gAAAAH/////8Af//////////8Af////////////8A//////////////4Af//////wAAAA//////8Af//////////8Af////////////8A//////////////4AP///////AAAA//////8Af//////////8Af////////////8A//////////////4AP///////AAAA//////8Af//////////8Af////////////8A//////////////4AP///////AAAA//////8Af//////////8Af////////////8A//////////////4AP///////AAAA//////8Af//////////8Af////////////8A//////////////4AP///////AAAA//////8Af//////////8Af////////////8A//////////////4AP///////AAAA//////8Af//////////8Af////////////8A//////////////4AP///////AAAA//////8Af//////////8Af////////////8A//////////////4AP///////AAAA//////8Af//////////8Af////////////8A//////////////4AP///////AAAA//////8AAP/gAAAAAAf8AD/gAAAAAAAAA/4AP+AAAAAAAAAAAAAAP///////AAAA//////8AAD+AAAAAAAP4AB/AAAAAAAAAAfwAH8AAAAAAAAAAAAAAP//////gAAAAD/////4AAD+AAAAAAAP4AB/AAAAAAAAAAfgAH8AAAAAAAAAAAAAAP8AAAAAAAAAAB/////4AAB+AAAAAAAP4AB/AAAAAAAAAAfgAH8AAAAAAAAAAAAAAPwAAAAAAAAAAB/////4AAB+AAAAAAAP4AB/AAAAAAAAAAfgAH8AAAAAAAAAAAAAAPwAAAAAAAAAAB/////4AAB+AAAAAAAP4AB/AAAAAAAAAAfgAH8AAAAAAAAAAAAAAPwAAAAAAAAAAB/////8AAD+AAAAAAAP4AB/AAAAAAAAAAfwAH8AAAAAAAAAAAAAAfwAAAAAAAAAAB/////8AAD+AAAAAAAP4AB/AAAAAAAAAAfwAH8AAAAAAAAAAAAAAfwAAAAAAAAAAB//////AAP/gAAAAAA/+AH/wAAAAAAAAB/8Af/AAAAAAAAAAAAAB/wAAAAAAAAAAB//////////////////////////////////////////////4B////4AAAAAAAAAAB//////////////////////////////////////////////8D//////////gAAAAB//////////////////////////////////////////////////////////gAAAAB//////////////////////////////////////////////////////////gAAAAB//////////////////////////////////////////////////////////gAAAAB//////////////////////////////////////////////////////////gAAAAB//////////////////////////////////////////////////////////gAAAAB//////////////////////////////////////////////////////////gAAAAB//////////////////////////////////////////////+D//////////gAAAAB//////////////8H//////////////////////////gP//8B//////////gAAAAAAAAAAAAAAAAf//wB//////////////////////////AH//4AAAAAAAAAAAAAAAAAAAAAAAAAAAAf//wB//////////////////////////AD//4AAAAAAAAAAAAAAAAAAAAAAAAAAAAP//gA//////////////////////////AD//4AAAAAAAAAAAAAAAAAAAAAAAAAAAAP//gA//////////////////////////AD//4AAAAAAAAAAAAAAAAAAAAAAAAAAAAP//gB4AAAAAAAAAAAP4AAAAAAAAAAAHAD//4AAAAAAAAAAAAAAAAAAAAAAAAAAAAP//gBwAAAAAAAAAAAHwAAAAAAAAAAAHAD//4AAAAAAAAAAAAAAAAAAAAAAAAAAAAP//gAwAAAAAAAAAAAHwAAAAAAAAAAADAD//4AAAAAAAAAAAAAAAAAAAAAAAAAAAAf//wBwAAAAAAAAAAAHwAAAAAAAAAAADAH//4AAAAAAAAAAAAAAAAD//////////Af//wBwAAAAAAAAAAAHwAAAAAAAAAAADAH//4B//////////gAAAA/////////////////wAAAAAAAAAAAHwAAAAAAAAAAAD////4B//////////5AAAA/////////////////wAAAAAAAAAAAHwAAAAAAAAAAAD////4B///////////AAAA/////////////////wAAAAAAAAAAAHwAAAAAAAAAAAD////4B///////////AAAA/////////////////wAAAAAAAAAAAHwAAAAAAAAAAAD////4B///////////AAAA/////////////////wAAAAAAAAAAAHwAAAAAAAAAAAD////4B///////////AAAA/////////////////wAAAAAAAAAAAHwAAAAAAAAAAAD////4B///////////AAAA///////////x/////wAAAAAAAAAAAHwAAAAAAAAAAAD////4B///////////AAAA///////////Af////wAAAAAAAAAAAHwAAAAAAAAAAAD////4B///////////AAAA///////////Af////wAAAAAAAAAAAHwAAAAAAAAAAAD////4B///////////AAAA//////////+AP////wAAAAAAAAAAAHwAAAAAAAAAAAD////4B///////////AAAA//////////+AP////wAAAAAAAAAAAHwAAAAAAAAAAAD////4B///////////AAAA//////////+AP////wAAAAAAAAAAAHwAAAAAAAAAAAD////4B///////////AAAA//////////+AP////wAAAAAAAAAAAHwAAAAAAAAAAAD////4B///////////AAAA//////////+AP////wAAAAAAAAAAAPwAAAAAAAAAAAD////4B///////////AAAA//////////+AP////wAAAAAAAAB/////8AAAAAAAAAD////4B///////////AAAA//////////+AP////wAAAAAAAAB/////8AAAAAAAAAD////4B///////////AAAA//////////+AP////wAAAAAAAAB/////8AAAAAAAAAD////4B///////////AAAA//////////+AP////wAAAAAAAAB/////8AAAAAAAAAD////4B///////////AAAAD/////////+AP////wAAAAAAAAB/////8AAAAAAAAAD////4B//////////wAAAAB/////////+AP////wAAAAAAAAB/////8AAAAAAAAAD////4B//////////gAAAAB/////////+AP////wAAAAAAAAB/////8AAAAAAAAAD////4B//////////gAAAAB/////////+AP////wAAAAAAAAB/////8AAAAAAAAAD////4B//////////gAAAAB/////////+AP////wAAAAAAAAB/////8AAAAAAAAAD////4B//////////gAAAAB/////////+AP////wAAAAAAAAB/////8AAAAAAAAAD////4B//////////gAAAAB/////////+AP////wAAAAAAAAB/////8AAAAAAAAAD////8B//////////gAAAAB/////////+AP////wAAAAAAAAB/////8AAAAAAAAAD////////////////gAAAAB/////////+AP////wAAAAAAAAB/////8AAAAAAAAAD////////////////gAAAAB/////////+AP////wAAAAAAAAB/////8AAAAAAAAAD////////////////gAAAAB/////////+AP////wAAAAAAAAB/////8AAAAAAAAAD////////////////gAAAAB/////////+AP////wAAAAAAAAB/////8AAAAAAAAAD////////////////gAAAAB/////////+AP////wAAAAAAAAB/////8AAAAAAAAAD////////////////gAAAAB/////////+AP////wAAAAAAAAB/////8AAAAAAAAAD////////////////gAAAAB/////////+AP////wAAAAAAAAB/////8AAAAAAAAAD////8B//////////gAAAAB/////////+AP////wAAAAAAAAB/////8AAAAAAAAAD////4B//////////gAAAAAAAAAAAAAAAAP////wAAAAAAAAB/////8AAAAAAAAAD////4AAAAAAAAAAAAAAAAAAAAAAAAAAAAP////wAAAAAAAAB/////8AAAAAAAAAD////4AAAAAAAAAAAAAAAAAAAAAAAAAAAAP////wAAAAAAAAB/////8AAAAAAAAAD////4AAAAAAAAAAAAAAAAAAAAAAAAAAAAP////wAAAAAAAAB/////8AAAAAAAAAD////4AAAAAAAAAAAAAAAAAAAAAAAAAAAAP////wAAAAAAAAB/////8AAAAAAAAAD////4AAAAAAAAAAAAAAAAAAAAAAAAAAAAP////wAAAAAAAAB/////8AAAAAAAAAD////4AAAAAAAAAAAAAAAAAAAAAAAAAAAAP////wAAAAAAAAB/////8AAAAAAAAAD////4AAAAAAAAAAAAAAAAAAAAAAAAAAAAf////wAAAAAAAAB/////8AAAAAAAAAD////4AAAAAAAAAAAAAAAAAAAAAAAAAAAAf////wAAAAAAAAB/////8AAAAAAAAAD////4B/+AP//////gAAAAB///wB/////x/////wAAAAAAAAB/////8AAAAAAAAAD////4B/+AP//////gAAAAB///wB///////////wAAAAAAAAB/////8AAAAAAAAAD////4B/+AP//////gAAAAB///wB///////////wAAAAAAAAB/////8AAAAAAAAAD////4B/+AP//////gAAAAB///wB///////////wAAAAAAAAB/////8AAAAAAAAAD////4B/+AP//////gAAAAB///wB///////////wAAAAAAAAB/////8AAAAAAAAAD////4B/+AP//////gAAAAB///wB///////////wAAAAAAAAB/////8AAAAAAAAAD////4B/+AP//////gAAAAB///wB///////////wAAAAAAAAB/////8AAAAAAAAAD////4B/+AP//////gAAAAD///wB/////gf////wAAAAAAAAB/////8AAAAAAAAAD////4B/+AP//////gAAAA////wB/////Af////wAAAAAAAAB/////8AAAAAAAAAD////4B/+AP//////gAAAA////wB/////AP////wAAAAAAAAB/////8AAAAAAAAAD////4B/+AP//////5AAAA////wB/////AP////wAAAAAAAAAAAP4AAAAAAAAAAAD////4B/+AP///////AAAA////wB/////AP////wAAAAAAAAAAAHwAAAAAAAAAAAD////8D//Af///////AAAA////wAAAAAAAP////wAAAAAAAAAAAHwAAAAAAAAAAAD////////Af///////AAAA////wAAAAAAAP////wAAAAAAAAAAAHwAAAAAAAAAAAD/////////////////AAAA////wAAAAAAAP////wAAAAAAAAAAAHwAAAAAAAAAAAD/////////////////AAAA////wAAAAAAAP////wAAAAAAAAAAAHwAAAAAAAAAAAD////+P///////////AAAA////wAAAAAAAP////wAAAAAAAAAAAHwAAAAAAAAAAAD////8D///////////AAAA////wAAAAAAAP////wAAAAAAAAAAAHwAAAAAAAAAAAD////4B///////////AAAA////4AAAAAAAP////wAAAAAAAAAAAHwAAAAAAAAAAAD////4B//x////////AAAA////4AAAAAAAf////wAAAAAAAAAAAHwAAAAAAAAAAAD////4B//Af///////AAAA///////////gf////wAAAAAAAAAAAHwAAAAAAAAAAAD////4B//Af///////AAAAD////////////////wAAAAAAAAAAAHwAAAAAAAAAAAD////4B/+AP///////AAAAB////////////////wAAAAAAAAAAAHwAAAAAAAAAAAD////4B/+AP//////wAAAAB////////////////wAAAAAAAAAAAHwAAAAAAAAAAAD////4AAAAP//////gAAAAB////////////////wAAAAAAAAAAAHwAAAAAAAAAAAD////4AAAAP//////gAAAAB//////////////4DwAAAAAAAAAAAHwAAAAAAAAAAADgP//4AAAAP//////gAAAAB//////////////wBwAAAAAAAAAAAHwAAAAAAAAAAADAH//4AAAAP//////gAAAAB//////////gf//gBwAAAAAAAAAAAHwAAAAAAAAAAADAD//4AAAAP//////gAAAAB//////////Af//gAwAAAAAAAAAAAHwAAAAAAAAAAAHAD//4AAAAP//////gAAAAB//////////AP//gA4AAAAAAAAAAAP4AAAAAAAAAAAPAD//4AAAAP//////gAAAAB//////////AP//gA//////////////////////////AD//8AAAAP//////gAAAAB//////////AP//gA//////////////////////////AD/////+AP//////gAAAAB//////////AP//gB//////////////////////////AD/////+AP//////gAAAAB//////////AP//wB//////////////////////////AH/////+AP//////gAAAAB//////////AP//wD//////////////////////////AH/////+AP//////gAAAAB//////////AP/////////////////////////////////////+AP//////gAAAAB//////////AP/////////////////////////////////////+AP//////gAAAAB//////////AP/////////////////////////////////////+AP//////gAAAAB//////////AP/////////////////////////////////////+AP//////gAAAAB//////////AP/////////////////////////////////////+AP//////gAAAAB/////+AAAAAP/////////////////////////////////////+AP//////gAAAAB/////8AAAAAA/4AAAAAAAAAB/gAAAAAAAAAAAAAH/AAAAAAAf4AAAAAAAAAAAAAB/////8AAAAAAfwAAAAAAAAAB/gAAAAAAAAAAAAAD+AAAAAAAP4AAAAAAAAAAAAAB/////8AAAAAAfwAAAAAAAAAA/AAAAAAAAAAAAAAD+AAAAAAAPwAAAAAAAAAAAAAB/////8AAAAAAfwAAAAAAAAAA/AAAAAAAAAAAAAAD+AAAAAAAPwAAAAAAAAAAAAAB/////8AAAAAAfwAAAAAAAAAA/AAAAAAAAAAAAAAD8AAAAAAAPwAAAAAAAAAAAAAB/////8AAAAAAfwAAAAAAAAAA/AAAAAAAAAAAAAAD8AAAAAAAPwAAAAAAAAAAAAAB/////8AAAAAAfwAAAAAAAAAB/AAAAAAAAAAAAAAD+AAAAAAAP4AAAAAAAAAAAAAD/////8AAAAAAf4AAAAAAAAAB/gAAAAAAAAAAAAAH+AAAAAAAP4AAAAAAAAAAAAA//////8Af//////////////AP/////////////8Af///////////////////AAAA//////8Af//////////////AP/////////////8Af///////////////////AAAA//////8Af//////////////AP/////////////8Af///////////////////AAAA//////8Af//////////////AP/////////////8Af///////////////////AAAA//////8Af//////////////AP/////////////8Af///////////////////AAAA//////8Af//////////////AP/////////////8Af///////////////////AAAA//////8Af//////////////AP/////////////8Af///////////////////AAAA//////8Af//////////////AP/////////////8Af///////////////////AAAA//////8Af//////////////AP/////////////8Af///////////////////AAAA//////8Af//////////////AP/////////////8Af///////////////////AAAA//////8Af//////////////AP/////////////8Af///////////////////AAAA//////8Af//////////////AP/////////////8Af///////////////////AAAA//////8Af//////////////AP/////////////8Af///////////////////AAAA//////8Af//////////////AP/////////////8Af///////////////////AAAAD/////8Af//////////////AP/////////////8Af//////////////////gAAAAB/////8Af//////////////AP/////////////8Af//////////////////gAAAAB/////8Af//////////////AP/////////////8Af//////////////////gAAAAB/////8Af//////////////AP/////////////8Af//////////////////gAAAAB/////8Af//////////////AP/////////////8Af//////////////////gAAAAB/////8Af//////////////AP/////////////8Af//////////////////gAAAAB/////8Af//////////////AP/////////////8Af//////////////////gAAAAB/////8Af//////////////AP/////////////8Af//////////////////gAAAAB/////8Af//////////////AP/////////////8Af//////////////////gAAAAB/////8Af//////////////AP/////////////8Af//////////////////gAAAAB/////8Af//////////////AP/////////////8Af//////////////////gAAAAB/////8Af//////////////AP/////////////8Af//////////////////gAAAAB/////8Af//////////////AP/////////////8Af//////////////////gAAAAB/////8Af//////////////AP/////////////8Af//////////////////gAAAAB/////8Af//////////////AP/////////////8Af//////////////////gAAAAB/////8Af//////////////AP/////////////8Af//////////////////gAAAAB/////8Af//////////////AP/////////////8Af//////////////////gAAAAB/////8Af//////////////AP/////////////8Af//////////////////gAAAAB/////8Af//////////////AP/////////////8Af//////////////////gAAAAB/////8Af//////////////AP/////////////8Af//////////////////gAAAAB/////8Af//////////////AP/////////////8Af//////////////////gAAAAAAP//4AAAAAAP///4AAAAAAAAf//8AAAAAD///AAAAAP///gAAAAf///gAAAAAAAAAP//4AAAAAAP///wAAAAAAAAf//4AAAAAD///AAAAAP///AAAAAP///gAAAAAAAAAP//4AAAAAAP///wAAAAAAAAf//4AAAAAD///AAAAAP///AAAAAP///AAAAAAAAAAP//4AAAAAAP///wAAAAAAAAf//4AAAAAD///AAAAAP///AAAAAP///AAAAAAAAAAP//4AAAAAAP///wAAAAAAAAf//4AAAAAD///AAAAAP///AAAAAP///AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+
+const grid = (() => {
+  const bin = atob(GRID_B64);
+  const cells = new Uint8Array(GW * GH);
+  for (let i = 0; i < cells.length; i++) cells[i] = (bin.charCodeAt(i >> 3) >> (7 - (i & 7))) & 1;
+  return cells;
+})();
+
+const destinations = {
+  e201:   {name:"Communication Lab (E201)", pt:[387,150]},
+  e202:   {name:"VLSI Lab (E202)",          pt:[717,150]},
+  e203:   {name:"Embedded Lab (E203)",      pt:[1085,150]},
+  male:   {name:"Restroom (Male)",          pt:[1385,165]},
+  e204:   {name:"Electronics Lab (E204)",   pt:[1357,395]},
+  e205:   {name:"Faculty Room (E205)",      pt:[190,390]},
+  lift:   {name:"Lift",                     pt:[250,525]},
+  stairs1:{name:"Staircase (ST-1)",         pt:[135,110]},
+  stairs2:{name:"Staircase (ST-2)",         pt:[135,760]},
+  e206:   {name:"Classroom (E206)",         pt:[430,760]},
+  e207:   {name:"Project Lab (E207)",       pt:[810,760]},
+  e208:   {name:"Seminar Hall (E208)",      pt:[1230,760]},
+  female: {name:"Restroom (Female)",        pt:[1385,560]},
+  open:   {name:"Open Area",                pt:[766,460]}
+};
+
+const cellOf = p => [Math.min(GW-1, Math.max(0, Math.floor(p[0]/CELL))), Math.min(GH-1, Math.max(0, Math.floor(p[1]/CELL)))];
+const isFree = (cx, cy) => cx >= 0 && cy >= 0 && cx < GW && cy < GH && grid[cy*GW + cx] === 1;
+
+// Nearest walkable cell (BFS) so a marker placed on text/wall still resolves.
+function snapToFree(p) {
+  const [sx, sy] = cellOf(p);
+  if (isFree(sx, sy)) return [sx, sy];
+  const seen = new Set([sy*GW+sx]); let q = [[sx, sy]];
+  while (q.length) {
+    const nq = [];
+    for (const [x, y] of q) for (const [dx, dy] of [[1,0],[-1,0],[0,1],[0,-1]]) {
+      const nx = x+dx, ny = y+dy, k = ny*GW+nx;
+      if (nx<0||ny<0||nx>=GW||ny>=GH||seen.has(k)) continue;
+      if (isFree(nx, ny)) return [nx, ny];
+      seen.add(k); nq.push([nx, ny]);
+    }
+    q = nq;
+  }
+  return null;
 }
 
-function renderMapRoutes(routeData, blockedPts = null, altPts = null) {
-  if ($("plannedRoute"))   $("plannedRoute").setAttribute("d", routeData && routeData.points ? pathD(routeData.points) : "");
-  if ($("blockedRoute"))   $("blockedRoute").setAttribute("d", blockedPts ? pathD(blockedPts) : "");
-  if ($("alternateRoute")) $("alternateRoute").setAttribute("d", altPts ? pathD(altPts) : "");
+// Straight line stays on free cells (samples every half cell, blocks corner cutting).
+function lineOfSight(a, b) {
+  const dx = b[0]-a[0], dy = b[1]-a[1];
+  const steps = Math.ceil(Math.hypot(dx, dy) * 2);
+  let px = a[0], py = a[1];
+  for (let i = 0; i <= steps; i++) {
+    const t = steps ? i/steps : 0;
+    const x = Math.floor(a[0] + dx*t + 0.5), y = Math.floor(a[1] + dy*t + 0.5);
+    if (!isFree(x, y)) return false;
+    if (x !== px && y !== py && (!isFree(x, py) || !isFree(px, y))) return false;
+    px = x; py = y;
+  }
+  return true;
+}
 
+class MinHeap {
+  constructor() { this.a = []; }
+  get size() { return this.a.length; }
+  push(item) {
+    const a = this.a; a.push(item); let i = a.length-1;
+    while (i > 0) { const p = (i-1) >> 1; if (a[p][0] <= a[i][0]) break; [a[p], a[i]] = [a[i], a[p]]; i = p; }
+  }
+  pop() {
+    const a = this.a, top = a[0], last = a.pop();
+    if (a.length) {
+      a[0] = last; let i = 0;
+      for (;;) {
+        const l = 2*i+1, r = l+1; let m = i;
+        if (l < a.length && a[l][0] < a[m][0]) m = l;
+        if (r < a.length && a[r][0] < a[m][0]) m = r;
+        if (m === i) break; [a[m], a[i]] = [a[i], a[m]]; i = m;
+      }
+    }
+    return top;
+  }
+}
+
+// Theta*: A* where a node may take its parent's parent if there is line of sight.
+function thetaStar(startCell, goalCell) {
+  const key = c => c[1]*GW + c[0];
+  const dist = (a, b) => Math.hypot(a[0]-b[0], a[1]-b[1]);
+  const g = new Map([[key(startCell), 0]]), parent = new Map([[key(startCell), startCell]]);
+  const cellAt = new Map([[key(startCell), startCell]]), closed = new Set();
+  const heap = new MinHeap(); heap.push([dist(startCell, goalCell), startCell]);
+  const dirs = [[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]];
+  while (heap.size) {
+    const cur = heap.pop()[1], ck = key(cur);
+    if (closed.has(ck)) continue;
+    if (ck === key(goalCell)) {
+      const out = [cur]; let c = cur;
+      while (key(c) !== key(startCell)) { c = parent.get(key(c)); out.push(c); }
+      return out.reverse();
+    }
+    closed.add(ck);
+    for (const [dx, dy] of dirs) {
+      const nx = cur[0]+dx, ny = cur[1]+dy;
+      if (!isFree(nx, ny)) continue;
+      if (dx && dy && (!isFree(cur[0]+dx, cur[1]) || !isFree(cur[0], cur[1]+dy))) continue;
+      const nb = [nx, ny], nk = key(nb);
+      if (closed.has(nk)) continue;
+      const par = parent.get(ck);
+      let cand, via;
+      if (lineOfSight(par, nb)) { via = par; cand = g.get(key(par)) + dist(par, nb); }
+      else { via = cur; cand = g.get(ck) + dist(cur, nb); }
+      if (cand < (g.get(nk) ?? Infinity)) {
+        g.set(nk, cand); parent.set(nk, via); cellAt.set(nk, nb);
+        heap.push([cand + dist(nb, goalCell), nb]);
+      }
+    }
+  }
+  return null;
+}
+
+const pxDist = (a, b) => Math.hypot(a[0]-b[0], a[1]-b[1]);
+const heading = (a, b) => (Math.atan2(b[0]-a[0], -(b[1]-a[1])) * 180/Math.PI + 360) % 360; // 0 = map north
+
+// Drop near-collinear vertices so the drawn path and turn list stay clean.
+function simplify(points) {
+  const out = [points[0]];
+  for (let i = 1; i < points.length - 1; i++) {
+    const turn = Math.abs(((heading(out[out.length-1], points[i]) - heading(points[i], points[i+1]) + 540) % 360) - 180);
+    if (turn > 6) out.push(points[i]);
+  }
+  out.push(points[points.length-1]);
+  return out;
+}
+
+// Routes only depend on the destination (START never moves), so cache them —
+// Theta* is the most expensive step and was being redone on every reselect.
+const _routeCache = new Map();
+function astarRoute(destinationKey, from = START) {
+  const cacheKey = destinationKey + "@" + from[0] + "," + from[1];
+  if (_routeCache.has(cacheKey)) return _routeCache.get(cacheKey);
+  const d = destinations[destinationKey];
+  if (!d) return null;
+  const s = snapToFree(from), t = snapToFree(d.pt);
+  if (!s || !t) return null;
+  const cells = thetaStar(s, t);
+  if (!cells) { _routeCache.set(cacheKey, null); return null; }
+  const centre = c => [c[0]*CELL + CELL/2, c[1]*CELL + CELL/2];
+  const dest = [t[0]*CELL + CELL/2, t[1]*CELL + CELL/2];
+  let pts = cells.map(centre);
+  pts[0] = from.slice();
+  pts[pts.length-1] = (isFree(...cellOf(d.pt))) ? d.pt.slice() : dest;
+  pts = simplify(pts);
+  const length = pts.slice(1).reduce((sum, p, i) => sum + pxDist(pts[i], p), 0);
+  const result = {points: pts, length, meters: length / PX_PER_METER, steps: buildSteps(pts)};
+  _routeCache.set(cacheKey, result);
+  return result;
+}
+
+// Turn-by-turn: user is assumed to face the first leg.
+function buildSteps(pts) {
+  const steps = [];
+  for (let i = 0; i < pts.length - 1; i++) {
+    const legM = pxDist(pts[i], pts[i+1]) / PX_PER_METER;
+    let turn = null;
+    if (i + 2 < pts.length) {
+      const diff = ((heading(pts[i+1], pts[i+2]) - heading(pts[i], pts[i+1]) + 540) % 360) - 180;
+      turn = Math.abs(diff) < 20 ? "straight" : diff > 0 ? "right" : "left";
+    }
+    steps.push({meters: legM, then: turn});
+  }
+  return steps;
+}
+// </ROUTING>
+
+function pathD(points) { return points.map((p, i) => (i ? "L" : "M") + p[0].toFixed(1) + " " + p[1].toFixed(1)).join(" "); }
+function setRouteOverlay(result) {
+  if ($("plannedRoute")) $("plannedRoute").setAttribute("d", result ? pathD(result.points) : "");
+  if ($("alternateRoute")) $("alternateRoute").setAttribute("d", "");
+  if ($("blockedRoute")) $("blockedRoute").setAttribute("d", "");
   const marker = $("destinationMarker");
   if (!marker) return;
-  if (routeData && routeData.goal) {
-    marker.setAttribute("transform", `translate(${routeData.goal[0]} ${routeData.goal[1]})`);
+  if (result) {
+    const p = result.points[result.points.length - 1];
+    marker.setAttribute("transform", `translate(${p[0]} ${p[1]})`);
     marker.style.display = "";
-  } else {
-    marker.style.display = "none";
-  }
+  } else marker.style.display = "none";
 }
-
-function renderObstacles(obstacles = []) {
-  const layer = $("dynamicObstaclesLayer");
-  if (!layer) return;
-  layer.innerHTML = "";
-  obstacles.forEach(obs => {
-    const g = document.createElementNS("http://www.w3.org/2000/svg", "g");
-    g.setAttribute("transform", `translate(${obs.x} ${obs.y})`);
-    g.innerHTML = `
-      <circle r="${obs.radius_px || 24}" fill="#ef4444" fill-opacity="0.22" stroke="#ef4444" stroke-width="3" stroke-dasharray="6 4"/>
-      <path d="M-10 -10 L10 10 M10 -10 L-10 10" stroke="#dc2626" stroke-width="5" stroke-linecap="round"/>
-    `;
-    layer.appendChild(g);
-  });
-}
-
-function updateDirectionUI(dirCode, text, subtext, metersLeft, etaMin) {
-  const icons = {
-    GO_STRAIGHT: "↑",
-    SLIGHT_LEFT: "↖",
-    TURN_LEFT: "↰",
-    SHARP_LEFT: "↰",
-    SLIGHT_RIGHT: "↗",
-    TURN_RIGHT: "↱",
-    SHARP_RIGHT: "↱",
-    STAIRS_AHEAD: "🪜",
-    OBSTACLE: "⚠",
-    PATH_BLOCKED: "🛑",
-    DESTINATION_REACHED: "✓",
-    STOP: "■",
-  };
-  const clsMap = {
-    GO_STRAIGHT: "dir-straight",
-    SLIGHT_LEFT: "dir-left",
-    TURN_LEFT: "dir-left",
-    SHARP_LEFT: "dir-left",
-    SLIGHT_RIGHT: "dir-right",
-    TURN_RIGHT: "dir-right",
-    SHARP_RIGHT: "dir-right",
-    STAIRS_AHEAD: "dir-stairs",
-    OBSTACLE: "dir-obstacle",
-    PATH_BLOCKED: "dir-blocked",
-    DESTINATION_REACHED: "dir-arrived",
-  };
-
-  ["", "Map", "Dest"].forEach(suffix => {
-    const inst = $(suffix ? "nextInstruction" + suffix : "nextInstruction");
-    const icon = $(suffix ? "turnIcon" + suffix : "turnIcon");
-    const dist = $(suffix ? "turnDistance" + suffix : "turnDistance");
-    const eta  = $(suffix ? "eta" + suffix : "eta");
-    const rem  = $(suffix ? "remainingDistance" + suffix : "remainingDistance");
-    if (inst) inst.textContent = text;
-    if (icon) {
-      icon.textContent = icons[dirCode] || "↑";
-      icon.className = "turn-icon " + (clsMap[dirCode] || "");
-    }
-    if (dist) dist.textContent = subtext;
-    if (eta && etaMin !== undefined) eta.textContent = etaMin === "—" ? "—" : `${etaMin} min`;
-    if (rem && metersLeft !== undefined) rem.textContent = metersLeft === "—" ? "Distance Remaining: —" : `Distance Remaining: ${Math.round(metersLeft)} m`;
-  });
-}
-
-function updateNavInfoFromRoute(route) {
-  if (!route || !route.ok) {
-    updateDirectionUI("PATH_BLOCKED", "Route Unavailable", route?.error || "No safe route", "—", "—");
-    return;
-  }
-  const first = route.steps && route.steps[0];
-  if (!first) {
-    updateDirectionUI("DESTINATION_REACHED", "Destination Reached", "At target", 0, 0);
-    return;
-  }
-  const m = Math.max(1, Math.round(first.meters));
-  if (route.has_stairs && first.stairs) {
-    updateDirectionUI("STAIRS_AHEAD", "Stairs Ahead", `Use caution · ${m} m`, route.meters, route.eta_min);
-  } else if (!first.then || first.then === "straight") {
-    updateDirectionUI("GO_STRAIGHT", "Go Straight", `for ${m} m`, route.meters, route.eta_min);
-  } else if (first.then === "left" || first.then === "slight_left") {
-    updateDirectionUI("TURN_LEFT", "Turn Left", `in ${m} m`, route.meters, route.eta_min);
-  } else {
-    updateDirectionUI("TURN_RIGHT", "Turn Right", `in ${m} m`, route.meters, route.eta_min);
-  }
-}
-
-async function setDestination(key, quiet = false) {
-  if (!DESTINATIONS[key]) return;
+function setDestination(key, quiet = false) {
+  if (!destinations[key]) return;
   currentDestination = key;
-  if ($("destinationSelect")) $("destinationSelect").value = key;
-  if ($("destinationSelectMap")) $("destinationSelectMap").value = key;
-
-  stopWalkPreview();
-  walkSegIdx = 0;
-  walkSegT = 0;
-  if (walkCompleted) {
-    walkCompleted = false;
-    setUserAvatar(START_POS[0], START_POS[1], 0);
-    if ($("walkProgressText")) $("walkProgressText").textContent = "At Start";
-  }
-
-  try {
-    const res = await fetch(`/api/navigation/route?floor=${encodeURIComponent(currentFloor)}&destination=${encodeURIComponent(key)}&start_x=${userPos[0]}&start_y=${userPos[1]}`);
-    const data = await safeJson(res);
-    if (!res.ok || !data.ok) {
-      activeRoute = null;
-      renderMapRoutes(null);
-      updateNavInfoFromRoute(data);
-      setMapStatus(data.error || "No route found");
-      if (!quiet) notify(data.error || "No safe route found.");
-      return;
+  const result = astarRoute(key);
+  setRouteOverlay(result);
+  const d = destinations[key];
+  const instruction = $("nextInstruction"), turnIcon = $("turnIcon"), turnDistance = $("turnDistance");
+  if (result) {
+    const first = result.steps[0];
+    const m = Math.max(1, Math.round(first.meters));
+    const icons = {left:"↰", right:"↱", straight:"↑"};
+    if (!first.then) {
+      instruction.textContent = "Go Forward"; turnIcon.textContent = "↑"; turnDistance.textContent = `for ${m} m to destination`;
+    } else if (first.then === "straight") {
+      instruction.textContent = "Go Forward"; turnIcon.textContent = "↑"; turnDistance.textContent = `for ${m} m`;
+    } else {
+      instruction.textContent = "Turn " + (first.then === "left" ? "Left" : "Right");
+      turnIcon.textContent = icons[first.then]; turnDistance.textContent = `in ${m} m`;
     }
-    activeRoute = data;
-    renderMapRoutes(data);
-    renderObstacles(data.obstacles || []);
-    updateNavInfoFromRoute(data);
-    setMapStatus(`A* route calculated to ${data.destination_name} (${data.meters} m)`);
-    if (!quiet) notify(`A* route calculated: ${data.destination_name}`);
-  } catch (err) {
-    if (!quiet) notify("Error computing A* route: " + err.message);
+    $("eta").textContent = `${Math.max(1, Math.ceil(result.meters / WALK_SPEED_MPS / 60))} min`;
+    $("remainingDistance").textContent = `Distance Remaining: ${Math.round(result.meters)} m`;
+    setMapStatus(`Shortest route calculated to ${d.name}`);
+    if (!quiet) notify("Shortest route calculated: " + d.name);
+  } else {
+    instruction.textContent = "Route unavailable"; turnIcon.textContent = "!"; turnDistance.textContent = "No safe route";
+    $("eta").textContent = "—";
+    $("remainingDistance").textContent = "Distance Remaining: —";
+    setMapStatus("No route to " + d.name);
+    if (!quiet) notify("No route found to " + d.name + ".");
   }
 }
-
 on("destinationSelect", "change", e => setDestination(e.target.value));
-on("destinationSelectMap", "change", e => setDestination(e.target.value));
-
-qsa("#roomClickTargets [data-destination]").forEach(el => {
-  el.addEventListener("click", () => setDestination(el.dataset.destination));
-});
-
-/* ══════════════════════════════════════════════════════════════════════
-   5. MAP PANNING & ZOOMING
-   ══════════════════════════════════════════════════════════════════════ */
-let zoom = 1;
-let panX = 0;
-let panY = 0;
-let isPanning = false;
-let panStartX = 0;
-let panStartY = 0;
-
-const ZOOM_MIN = 0.8;
-const ZOOM_MAX = 3;
-const MAP_VB = { w: 1536, h: 880 };
-
-function updateZoomReadout() {
-  const el = $("mapZoomReadout");
-  if (el) el.textContent = Math.round(zoom * 100) + "%";
-}
-
-function applyMapTransform() {
-  const svg = $("floorMap");
-  if (!svg) return;
-  svg.style.transform = `translate(${panX}px, ${panY}px) scale(${zoom})`;
-  updateZoomReadout();
-}
-
-function setZoom(z) {
-  zoom = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, +z.toFixed(2)));
-  applyMapTransform();
-}
-
-/* Convert a floor-plan (viewBox) point to element-local pixels, honouring the
-   svg's "meet" letterboxing, so we can pan/zoom precisely onto it. */
-function mapPointToLocal(x, y) {
-  const svg = $("floorMap");
-  const W = svg.clientWidth, H = svg.clientHeight;
-  const s0 = Math.min(W / MAP_VB.w, H / MAP_VB.h);
-  return {
-    W, H, s0,
-    px: (W - MAP_VB.w * s0) / 2 + x * s0,
-    py: (H - MAP_VB.h * s0) / 2 + y * s0,
-  };
-}
-
-function focusMapOn(x, y, targetZoom = zoom) {
-  const svg = $("floorMap");
-  if (!svg) return;
-  zoom = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, +targetZoom.toFixed(2)));
-  const { W, H, px, py } = mapPointToLocal(x, y);
-  panX = -zoom * (px - W / 2);
-  panY = -zoom * (py - H / 2);
-  applyMapTransform();
-}
-
-on("zoomIn",  "click", () => setZoom(zoom + 0.2));
-on("zoomOut", "click", () => setZoom(zoom - 0.2));
-on("resetMapViewBtn", "click", () => { zoom = 1; panX = 0; panY = 0; applyMapTransform(); });
-
-on("centerOnUserBtn", "click", () => {
-  focusMapOn(userPos[0], userPos[1], Math.max(zoom, 1.6));
-  setMapStatus("Centred on your position");
-});
-
-on("fitRouteBtn", "click", () => {
-  const pts = activeRoute && activeRoute.points;
-  if (!pts || !pts.length) { notify("Select a destination first to fit the route."); return; }
-  const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
-  const minX = Math.min(...xs), maxX = Math.max(...xs);
-  const minY = Math.min(...ys), maxY = Math.max(...ys);
-  const svg = $("floorMap");
-  const { W, H, s0 } = mapPointToLocal(0, 0);
-  const bw = Math.max((maxX - minX) * s0, 120);
-  const bh = Math.max((maxY - minY) * s0, 120);
-  const z = Math.min(W * 0.82 / bw, H * 0.82 / bh, 2.2);
-  focusMapOn((minX + maxX) / 2, (minY + maxY) / 2, Math.max(1, z));
-  setMapStatus("Route fitted to view");
-});
-
-/* Ctrl/⌘ or plain wheel over the map zooms smoothly */
-(function initWheelZoom() {
-  const stage = $("mapStage");
-  if (!stage) return;
-  stage.addEventListener("wheel", e => {
-    e.preventDefault();
-    setZoom(zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1));
-  }, { passive: false });
-})();
-
-(function initMapInteractions() {
-  const stage = $("mapStage");
-  const svg = $("floorMap");
-  if (!stage || !svg) return;
-
-  stage.addEventListener("pointerdown", e => {
-    if (e.target.closest(".map-zoom") || e.target.closest(".map-legend")) return;
-    isPanning = true;
-    panStartX = e.clientX - panX;
-    panStartY = e.clientY - panY;
-    stage.classList.add("is-panning");
+document.querySelectorAll("#roomClickTargets [data-destination]").forEach(el => {
+  el.addEventListener("click", () => {
+    const key = el.dataset.destination;
+    if ($("destinationSelect")) $("destinationSelect").value = key;
+    setDestination(key);
   });
-
-  window.addEventListener("pointermove", e => {
-    if (!isPanning) return;
-    panX = e.clientX - panStartX;
-    panY = e.clientY - panStartY;
-    applyMapTransform();
-  });
-
-  window.addEventListener("pointerup", () => {
-    if (!isPanning) return;
-    isPanning = false;
-    stage.classList.remove("is-panning");
-  });
-})();
-
-/* ══════════════════════════════════════════════════════════════════════
-   6. ANIMATED HUMAN USER POSITION & NAVIGATION SIMULATION / PREVIEW
-   ══════════════════════════════════════════════════════════════════════ */
-let walkRaf = null;
-let walkRunning = false;
-let walkCompleted = false;
-let walkSegIdx = 0;
-let walkSegT = 0;
-let walkStartTime = null;
-
-function setUserAvatar(x, y, headingDeg) {
-  userPos = [x, y];
-  if (headingDeg !== null && headingDeg !== undefined) userHeading = headingDeg;
-  const grp = $("userAvatarGroup");
-  const hdg = $("userAvatarHeading");
-  if (grp) grp.setAttribute("transform", `translate(${x.toFixed(1)} ${y.toFixed(1)})`);
-  if (hdg && headingDeg !== null && headingDeg !== undefined) {
-    hdg.setAttribute("transform", `rotate(${headingDeg.toFixed(1)})`);
-  }
-}
-
-function stopWalkPreview() {
-  walkRunning = false;
-  if (walkRaf) cancelAnimationFrame(walkRaf);
-  walkRaf = null;
-  const grp = $("userAvatarGroup");
-  if (grp) grp.classList.remove("user-walking");
-  if ($("simulateWalkBtn")) $("simulateWalkBtn").textContent = "▶ Simulate Walk";
-}
-
-function resetWalkPosition() {
-  stopWalkPreview();
-  walkSegIdx = 0;
-  walkSegT = 0;
-  walkCompleted = false;
-  setUserAvatar(START_POS[0], START_POS[1], 0);
-  if ($("walkProgressText")) $("walkProgressText").textContent = "At Start";
-  fetch("/api/floors").then(r => r.json()).then(d => {
-  if (d && d.ok && d.floors) FLOORS_META = d.floors;
-}).catch(() => {});
-
-setDestination(currentDestination, true);
-}
-
-on("resetWalkBtn", "click", resetWalkPosition);
-
-on("simulateWalkBtn", "click", () => {
-  if (walkRunning) {
-    stopWalkPreview();
-    return;
-  }
-  if (!activeRoute || !activeRoute.points || activeRoute.points.length < 2) {
-    notify("Select a valid destination first.");
-    return;
-  }
-  if (walkCompleted || walkSegIdx >= activeRoute.points.length - 1) {
-    walkSegIdx = 0;
-    walkSegT = 0;
-    walkCompleted = false;
-    walkStartTime = Date.now();
-    const startPt = activeRoute.points[0];
-    setUserAvatar(startPt[0], startPt[1], 0);
-  }
-  walkRunning = true;
-  walkStartTime = walkStartTime || Date.now();
-  const grp = $("userAvatarGroup");
-  if (grp) grp.classList.add("user-walking");
-  if ($("simulateWalkBtn")) $("simulateWalkBtn").textContent = "⏸ Pause Preview";
-  if ($("trackingModeBadge")) $("trackingModeBadge").textContent = "Route Preview (Simulated)";
-
-  let lastTs = performance.now();
-  const speedPxPerSec = 58; // smooth preview speed
-
-  function step(now) {
-    if (!walkRunning) return;
-    const dt = Math.min(0.1, (now - lastTs) / 1000);
-    lastTs = now;
-
-    const pts = activeRoute.points;
-    if (walkSegIdx >= pts.length - 1) {
-      // Destination Reached!
-      stopWalkPreview();
-      walkCompleted = true;
-      const endPt = pts[pts.length - 1];
-      setUserAvatar(endPt[0], endPt[1], userHeading);
-      updateDirectionUI("DESTINATION_REACHED", "Destination Reached", activeRoute.destination_name, 0, 0);
-      if ($("walkProgressText")) $("walkProgressText").textContent = "Arrived!";
-      setMapStatus(`Destination Reached: ${activeRoute.destination_name}`);
-      highlightHapticCue("ARRIVED");
-      notify(`✓ Destination Reached: ${activeRoute.destination_name}`);
-      saveCompletedTrip("Completed");
-      return;
-    }
-
-    const p1 = pts[walkSegIdx];
-    const p2 = pts[walkSegIdx + 1];
-    const segLen = Math.hypot(p2[0] - p1[0], p2[1] - p1[1]) || 1;
-    walkSegT += (speedPxPerSec * dt) / segLen;
-
-    while (walkSegT >= 1 && walkSegIdx < pts.length - 1) {
-      walkSegT -= 1;
-      walkSegIdx++;
-    }
-
-    if (walkSegIdx >= pts.length - 1) {
-      walkRaf = requestAnimationFrame(step);
-      return;
-    }
-
-    const a = pts[walkSegIdx];
-    const b = pts[walkSegIdx + 1];
-    const cx = a[0] + (b[0] - a[0]) * walkSegT;
-    const cy = a[1] + (b[1] - a[1]) * walkSegT;
-    const hdg = (Math.atan2(b[0] - a[0], -(b[1] - a[1])) * 180 / Math.PI + 360) % 360;
-    setUserAvatar(cx, cy, hdg);
-
-    // Remaining distance & live turn instruction
-    let remPx = Math.hypot(b[0] - cx, b[1] - cy);
-    for (let i = walkSegIdx + 1; i < pts.length - 1; i++) {
-      remPx += Math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]);
-    }
-    const remM = remPx / 36;
-    const etaM = Math.max(1, Math.ceil(remM / 0.8 / 60));
-    const curStep = activeRoute.steps && activeRoute.steps[walkSegIdx];
-    const segRemM = Math.max(1, Math.round(Math.hypot(b[0] - cx, b[1] - cy) / 36));
-
-    if (curStep && curStep.stairs) {
-      updateDirectionUI("STAIRS_AHEAD", "Stairs Ahead", `Caution · ${segRemM} m`, remM, etaM);
-      highlightHapticCue("STAIRS");
-    } else if (curStep && curStep.then && segRemM <= settings.turnPreviewDist) {
-      if (curStep.then === "left" || curStep.then === "slight_left") {
-        updateDirectionUI("TURN_LEFT", curStep.then === "slight_left" ? "Slight Left" : "Turn Left", `in ${segRemM} m`, remM, etaM);
-        highlightHapticCue("LEFT");
-      } else if (curStep.then === "right" || curStep.then === "slight_right") {
-        updateDirectionUI("TURN_RIGHT", curStep.then === "slight_right" ? "Slight Right" : "Turn Right", `in ${segRemM} m`, remM, etaM);
-        highlightHapticCue("RIGHT");
-      } else {
-        updateDirectionUI("GO_STRAIGHT", "Go Straight", `for ${segRemM} m`, remM, etaM);
-        highlightHapticCue("STRAIGHT");
-      }
-    } else {
-      updateDirectionUI("GO_STRAIGHT", "Go Straight", `for ${segRemM} m`, remM, etaM);
-      highlightHapticCue("STRAIGHT");
-    }
-
-    const pct = Math.min(100, Math.round(((walkSegIdx + walkSegT) / (pts.length - 1)) * 100));
-    if ($("walkProgressText")) $("walkProgressText").textContent = `${pct}% · ${Math.round(remM)} m left`;
-
-    walkRaf = requestAnimationFrame(step);
-  }
-
-  walkRaf = requestAnimationFrame(step);
 });
-
-/* ── Start / Stop Navigation (Backend integrated) ─────────────────────── */
-async function startNav() {
-  try {
-    const res = await fetch("/api/navigation/start", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ floor: currentFloor, destination: currentDestination, start: userPos }),
-    });
-    const data = await res.json();
-    if (!res.ok || !data.ok) {
-      notify(data.error || "Cannot start navigation.");
-      return;
-    }
-    navigating = true;
-    walkStartTime = Date.now();
-    activeRoute = data.navigation.route;
-    renderMapRoutes(activeRoute);
-    updateNavInfoFromRoute(activeRoute);
-    if ($("startNav")) $("startNav").classList.add("is-running");
-    if ($("startNavMap")) $("startNavMap").classList.add("is-running");
-    setMapStatus(`Navigation active · ${activeRoute.destination_name}`);
-    notify(connected
-      ? `Navigation started to ${activeRoute.destination_name}.`
-      : `Route active to ${activeRoute.destination_name} (ESP32 offline — use Simulate Walk to preview).`);
-  } catch (err) {
-    notify("Failed to start navigation: " + err.message);
-  }
+function postHaptic(direction) {
+  if (!hapticsOn) return;
+  if (!connected) return; // simulation still runs; haptics wait for device connection
+  fetch("/api/haptic", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({direction})
+  }).catch(err => console.warn("Haptic command unavailable:", err));
 }
-
-async function stopNav() {
-  stopWalkPreview();
+function setDemoMarker(point) {
+  const marker = $("userMarker");
+  if (marker) marker.setAttribute("transform", `translate(${point[0]} ${point[1]})`);
+}
+function stopDemoWalk(message = "Navigation stopped · route retained") {
   navigating = false;
+  if (demoFrame) cancelAnimationFrame(demoFrame);
+  demoFrame = 0;
+  demoLastTime = 0;
+  postHaptic("stop");
+  lastHapticDirection = null;
   if ($("startNav")) $("startNav").classList.remove("is-running");
-  if ($("startNavMap")) $("startNavMap").classList.remove("is-running");
-  try {
-    await fetch("/api/navigation/stop", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ reason: "stopped" }),
-    });
-  } catch { /* ignore */ }
-  setMapStatus("Navigation stopped · route retained");
-  highlightHapticCue("STOP");
-  notify("Navigation stopped.");
+  setMapStatus(message);
 }
-
-on("startNav", "click", startNav);
-on("stopNav", "click", stopNav);
-on("startNavMap", "click", startNav);
-on("stopNavMap", "click", stopNav);
-
-/* ══════════════════════════════════════════════════════════════════════
-   7. 8-CUE ANIMATED HAPTIC FEEDBACK GUIDE
-   ══════════════════════════════════════════════════════════════════════ */
-const HAPTIC_CUES = [
-  { key: "LEFT",     title: "Left Turn",           arrow: "↰", motors: ["M1"],                pattern: "Single pulse · M1 (Left Shoulder)",       diagClass: "" },
-  { key: "RIGHT",    title: "Right Turn",          arrow: "↱", motors: ["M3"],                pattern: "Single pulse · M3 (Right Shoulder)",      diagClass: "right" },
-  { key: "STRAIGHT", title: "Go Straight",         arrow: "↑", motors: ["M2"],                pattern: "Periodic pulse · M2 (Upper Back)",        diagClass: "forward" },
-  { key: "STOP",     title: "Stop",                arrow: "■", motors: ["M4"],                pattern: "Firm double pulse · M4 (Lower Back)",     diagClass: "back" },
-  { key: "OBSTACLE", title: "Obstacle Warning",    arrow: "⚠", motors: ["M1", "M3"],          pattern: "3× rapid · M1 + M3 (Both Shoulders)",     diagClass: "alert-obstacle" },
-  { key: "STAIRS",   title: "Stairs Warning",      arrow: "🪜", motors: ["M2", "M4"],         pattern: "2× alternating · M2 + M4 (Back)",         diagClass: "alert-stairs" },
-  { key: "BLOCKED",  title: "Path Blocked",        arrow: "🛑", motors: ["M1","M2","M3","M4"], pattern: "Continuous rapid · All 4 Motors",         diagClass: "alert-blocked" },
-  { key: "ARRIVED",  title: "Destination Reached", arrow: "✓", motors: ["M1","M2","M3","M4"], pattern: "Rolling wave · M1 → M2 → M3 → M4",        diagClass: "alert-blocked" },
-];
-
-function renderHapticGuide() {
-  const grid = $("hapticGuideGrid");
-  if (!grid) return;
-  grid.innerHTML = "";
-  HAPTIC_CUES.forEach(cue => {
-    const card = document.createElement("div");
-    card.className = "haptic-cue-card";
-    card.dataset.cue = cue.key;
-    card.innerHTML = `
-      <div class="haptic-cue-arrow">${cue.arrow}</div>
-      <h4 style="font-size:13px;font-weight:800;margin:2px 0">${cue.title}</h4>
-      <div class="person-diagram ${cue.diagClass}" style="transform:scale(0.68);margin:-14px auto -18px">
-        <i class="glow"></i><i class="glow second"></i><i class="glow third"></i><i class="glow fourth"></i>
-      </div>
-      <div class="haptic-cue-meta">${cue.pattern}</div>
-      <button type="button" class="haptic-cue-btn">Send to ESP32</button>
-    `;
-    card.querySelector(".haptic-cue-btn").addEventListener("click", () => sendHapticCue(cue));
-    grid.appendChild(card);
-  });
-}
-
-function highlightHapticCue(cueKey) {
-  qsa(".haptic-cue-card").forEach(c => c.classList.toggle("is-active", c.dataset.cue === cueKey));
-}
-
-async function sendHapticCue(cue) {
-  highlightHapticCue(cue.key);
-  try {
-    const res = await fetch("/api/haptic/command", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ instruction: cue.key, motors: cue.motors }),
-    });
-    const data = await res.json();
-    updateHapticAckUI(data.ack_status, data.esp32_online);
-    if (!data.esp32_online) {
-      notify(`ESP32 offline — "${cue.title}" motor command was NOT executed.`);
-    } else {
-      notify(`Sent "${cue.title}" (${cue.motors.join("+")}) to ESP32 — awaiting acknowledgment.`);
+function pointAtDistance(points, distance) {
+  let left = distance;
+  for (let i = 0; i < points.length - 1; i++) {
+    const a = points[i], b = points[i + 1];
+    const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (left <= length || i === points.length - 2) {
+      const t = length ? Math.min(1, left / length) : 1;
+      return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
     }
-  } catch (err) {
-    notify("Failed to send haptic command.");
+    left -= length;
   }
+  return points[points.length - 1];
 }
-
-/* ══════════════════════════════════════════════════════════════════════
-   8. TRIP HISTORY (SQLite Backend + UI)
-   ══════════════════════════════════════════════════════════════════════ */
-async function saveCompletedTrip(status = "Completed") {
-  if (!activeRoute) return;
-  const durationS = walkStartTime ? Math.max(1, Math.round((Date.now() - walkStartTime) / 1000)) : Math.round((activeRoute.meters || 10) / 0.8);
-  walkStartTime = null;
-  try {
-    await fetch("/api/trips", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        start_location: "Classroom (E206) Corridor",
-        destination: activeRoute.destination_name,
-        destination_key: activeRoute.destination_key,
-        distance_m: activeRoute.meters || 0,
-        duration_s: durationS,
-        obstacle_count: 0,
-        reroute_count: 0,
-        status,
-      }),
-    });
-    fetchAndRenderTrips();
-  } catch { /* ignore */ }
+function directionForSegment(a, b, c) {
+  if (!c) return "straight";
+  const h1 = Math.atan2(b[1] - a[1], b[0] - a[0]);
+  const h2 = Math.atan2(c[1] - b[1], c[0] - b[0]);
+  let diff = (h2 - h1) * 180 / Math.PI;
+  while (diff > 180) diff -= 360;
+  while (diff < -180) diff += 360;
+  return Math.abs(diff) < 20 ? "straight" : diff > 0 ? "right" : "left";
 }
-
-function formatTripDate(iso) {
-  const dt = new Date(iso);
-  return dt.toLocaleDateString("en-US", { day: "2-digit", month: "short" }) + " · " +
-         dt.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" });
-}
-
-async function fetchAndRenderTrips() {
-  let trips = [];
-  try {
-    const res = await fetch("/api/trips");
-    const data = await res.json();
-    if (data.ok) trips = data.trips || [];
-  } catch { /* ignore */ }
-
-  ["tripHistoryList", "tripHistoryListPage"].forEach(listId => {
-    const list = $(listId);
-    if (!list) return;
-    if (!trips.length) {
-      list.replaceChildren(Object.assign(document.createElement("div"), {
-        className: "trip-empty",
-        textContent: "No completed trips yet. Start navigation or run Simulate Walk to record one.",
-      }));
-      return;
-    }
-    list.replaceChildren(...trips.map(t => {
-      const row = document.createElement("div");
-      row.className = "trip-row";
-      row.innerHTML = `
-        <div class="trip-main">
-          <b>${t.destination} <span style="font-size:10px;padding:2px 6px;border-radius:999px;background:rgba(22,163,74,.14);color:#16a34a;margin-left:6px">${t.status}</span></b>
-          <small>${formatTripDate(t.created_at)} &middot; From: ${t.start_location} &middot; ${Math.round(t.distance_m)} m &middot; ${t.duration_s}s &middot; Obstacles: ${t.obstacle_count} &middot; Reroutes: ${t.reroute_count}</small>
-        </div>
-        <button class="trip-repeat" type="button">Repeat</button>`;
-      row.querySelector(".trip-repeat").addEventListener("click", () => {
-        setDestination(t.destination_key);
-        navigateTo("map");
-      });
-      return row;
-    }));
-  });
-}
-
-async function clearAllTrips() {
-  await fetch("/api/trips", { method: "DELETE" });
-  fetchAndRenderTrips();
-  notify("Trip history cleared.");
-}
-on("clearTripHistory", "click", clearAllTrips);
-on("clearTripHistoryPage", "click", clearAllTrips);
-
-/* ══════════════════════════════════════════════════════════════════════
-   9. USER MANUAL — ACCORDION & SEARCH
-   ══════════════════════════════════════════════════════════════════════ */
-const accordionItems = qsa(".accordion-item");
-const MANUAL_TOPICS = accordionItems.length;
-let openTopicIndex = -1;
-const visitedTopics = new Set();
-
-function updateManualProgress() {
-  const pct = MANUAL_TOPICS > 0 ? Math.round((visitedTopics.size / MANUAL_TOPICS) * 100) : 0;
-  if ($("manualProgressFill")) $("manualProgressFill").style.width = pct + "%";
-  if ($("manualCounter")) {
-    $("manualCounter").textContent = openTopicIndex >= 0
-      ? `Topic ${openTopicIndex + 1} of ${MANUAL_TOPICS}`
-      : `${visitedTopics.size} of ${MANUAL_TOPICS} topics read`;
-  }
-  if ($("manualPrev")) $("manualPrev").disabled = openTopicIndex <= 0;
-  if ($("manualNext")) $("manualNext").disabled = openTopicIndex >= MANUAL_TOPICS - 1 && openTopicIndex !== -1;
-}
-
-function openAccordion(index) {
-  if (index < 0 || index >= MANUAL_TOPICS) return;
-  if (openTopicIndex >= 0 && openTopicIndex !== index) {
-    accordionItems[openTopicIndex].classList.remove("open");
-    accordionItems[openTopicIndex].querySelector(".accordion-trigger").setAttribute("aria-expanded", "false");
-  }
-  if (openTopicIndex === index) {
-    accordionItems[index].classList.remove("open");
-    accordionItems[index].querySelector(".accordion-trigger").setAttribute("aria-expanded", "false");
-    openTopicIndex = -1;
-    updateManualProgress();
+function demoWalkTick(timestamp) {
+  if (!navigating || !demoRoute) return;
+  if (!demoLastTime) demoLastTime = timestamp;
+  const dt = Math.min(0.05, (timestamp - demoLastTime) / 1000);
+  demoLastTime = timestamp;
+  demoDistance += DEMO_SPEED_PX_S * dt;
+  const points = demoRoute.points;
+  const total = demoRoute.length;
+  if (demoDistance >= total) {
+    setDemoMarker(points[points.length - 1]);
+    stopDemoWalk("Demo Walk completed · destination reached");
+    notify("Demo Walk completed.");
     return;
   }
-  accordionItems[index].classList.add("open");
-  accordionItems[index].querySelector(".accordion-trigger").setAttribute("aria-expanded", "true");
-  openTopicIndex = index;
-  visitedTopics.add(index);
-  updateManualProgress();
+  setDemoMarker(pointAtDistance(points, demoDistance));
+
+  // Identify the current route segment and emit one command when it changes.
+  let remaining = demoDistance, segment = 0;
+  while (segment < points.length - 2) {
+    const a = points[segment], b = points[segment + 1];
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (remaining <= len) break;
+    remaining -= len;
+    segment++;
+  }
+  const direction = directionForSegment(points[Math.max(0, segment - 1)], points[segment], points[segment + 1]);
+  // First leg is straight; subsequent legs use the heading change at the turn.
+  const cue = segment === 0 ? "straight" : direction;
+  if (cue !== lastHapticDirection) {
+    postHaptic(cue);
+    lastHapticDirection = cue;
+    const labels = {straight:"Go Forward", left:"Turn Left", right:"Turn Right"};
+    if ($("nextInstruction")) $("nextInstruction").textContent = labels[cue];
+    if ($("turnIcon")) $("turnIcon").textContent = cue === "left" ? "↰" : cue === "right" ? "↱" : "↑";
+  }
+  if ($("remainingDistance")) $("remainingDistance").textContent =
+    `Distance Remaining: ${Math.max(0, (total - demoDistance) / PX_PER_METER).toFixed(1)} m`;
+  demoFrame = requestAnimationFrame(demoWalkTick);
 }
-
-accordionItems.forEach((item, i) => {
-  item.querySelector(".accordion-trigger").addEventListener("click", () => openAccordion(i));
+on("startNav", "click", () => {
+  const route = astarRoute(currentDestination);
+  if (!route || !route.points || route.points.length < 2) {
+    notify("Navigation cannot start: no route available."); return;
+  }
+  stopDemoWalk("Preparing Demo Walk");
+  demoRoute = route;
+  demoDistance = 0;
+  setDemoMarker(route.points[0]);
+  navigating = true;
+  setMapStatus(connected
+    ? "Demo Walk active · haptic feedback connected"
+    : "Demo Walk active · visual simulation only (ESP32 offline)");
+  $("startNav").classList.add("is-running");
+  notify(connected
+    ? "Demo Walk started. Haptic cues will follow route turns."
+    : "Demo Walk started. Connect ESP32 to enable vibration.");
+  saveTrip(currentDestination, route);
+  postHaptic("straight");
+  lastHapticDirection = "straight";
+  demoFrame = requestAnimationFrame(demoWalkTick);
 });
-on("manualPrev", "click", () => { if (openTopicIndex > 0) openAccordion(openTopicIndex - 1); });
-on("manualNext", "click", () => { if (openTopicIndex < MANUAL_TOPICS - 1) openAccordion(openTopicIndex + 1); else if (openTopicIndex === -1) openAccordion(0); });
-on("manualSearch", "input", e => {
-  const q = e.target.value.toLowerCase().trim();
-  accordionItems.forEach(item => {
-    const txt = item.textContent.toLowerCase();
-    item.style.display = !q || txt.includes(q) ? "" : "none";
+on("stopNav", "click", () => stopDemoWalk());
+
+on("deviceToggle", "click", () => {
+  notify(connected
+    ? "ESP32 telemetry is being received from the real device."
+    : "ESP32 is offline. Check Wi-Fi, SERVER_URL, and that Flask is running.");
+});
+on("hapticToggle", "change", e => {
+  hapticsOn = e.target.checked;
+  if (!hapticsOn) postHaptic("stop");
+  const t = $("haptiguideText");
+  if (t && t.childNodes[0]) t.childNodes[0].textContent = hapticsOn ? "ON " : "OFF ";
+  notify(hapticsOn ? "Haptic guidance enabled (display demo)." : "Haptic guidance disabled (display demo).");
+});
+on("floorSelect", "change", e => {
+  setMapStatus("Current uploaded floor plan · " + e.target.value);
+  notify("This uploaded floor plan is currently mapped for one floor only.");
+});
+let _zoomRaf = null;
+function applyZoom() {
+  if (_zoomRaf) return; // collapse rapid clicks into one paint
+  _zoomRaf = requestAnimationFrame(() => {
+    if ($("floorMap")) $("floorMap").style.transform = `scale(${zoom})`;
+    _zoomRaf = null;
   });
-});
-updateManualProgress();
-
+}
+on("zoomIn", "click", () => { zoom = Math.min(1.5, +(zoom + .1).toFixed(2)); applyZoom(); });
+on("zoomOut", "click", () => { zoom = Math.max(.8, +(zoom - .1).toFixed(2)); applyZoom(); });
+document.querySelectorAll(".nav-item").forEach(button => button.addEventListener("click", () => {
+  document.querySelectorAll(".nav-item").forEach(b => b.classList.remove("active"));
+  button.classList.add("active");
+  const page = button.dataset.page;
+  const scrollTo = (sel, block) => { const el = document.querySelector(sel); if (el) el.scrollIntoView({behavior:"smooth", block}); };
+  if (page === "Map & Navigation") scrollTo(".map-card", "start");
+  else if (page === "Destination") { if ($("destinationSelect")) $("destinationSelect").focus(); }
+  else if (page === "Live View") scrollTo(".camera-panel", "center");
+  else if (page === "Device Status") scrollTo(".device-panel", "center");
+  else if (page === "Trip History") scrollTo(".trip-history-panel", "start");
+  else if (page === "User Manual") scrollTo(".manual-panel", "center");
+  else if (page === "Settings") notify("Settings panel is a future integration step.");
+  else window.scrollTo({top:0, behavior:"smooth"});
+}));
 const manualContent = {
-  "How to Wear HaptiGuide": "Wear the device securely with M1 on the left shoulder, M2 below the neck, M3 on the right shoulder, and M4 on the lower back.",
-  "Understanding Vibrations": "M1 = left turn, M2 = forward, M3 = right turn, M4 = rear alert. M1+M3 = obstacle; M2+M4 = stairs; all four = path blocked.",
-  "How to Select Destination": "Choose a destination from the dropdown or click any room on the floor plan, then press Start Navigation.",
-  "Safety Guidelines": "Always use a white cane, companion support, and familiar routes while testing.",
-  "FAQ": "Battery, obstacle, LED, and ESP32 connection status reflect live hardware telemetry when connected.",
+  "How to Wear HaptiGuide":"Wear the device securely with M1 on the left shoulder, M2 below the neck, M3 on the right shoulder, and M4 on the lower back. Confirm the labels before use.",
+  "Understanding Vibrations":"M1 indicates left, M2 indicates forward, M3 indicates right, and M4 indicates the configured rear-side cue. M1+M3 signals an obstacle; M2+M4 signals stairs/attention; all four motors signal a critical blocked path.",
+  "How to Select Destination":"Choose a destination from the dropdown and press Start Navigation. This prototype uses a sample route and does not track a real indoor position.",
+  "Safety Guidelines":"This dashboard is a prototype, not a certified mobility aid. Do not rely on it as your sole means of navigation. Use a familiar route, a companion, and normal mobility aids while testing.",
+  "FAQ":"The connected status, battery, GPS, camera detections, ETA and route are demonstration values. They are not live ESP32, camera or positioning data."
 };
-qsa("[data-manual]").forEach(button => button.addEventListener("click", () => {
+document.querySelectorAll("[data-manual]").forEach(button => button.addEventListener("click", () => {
   $("modalTitle").textContent = button.dataset.manual;
-  $("modalBody").textContent = manualContent[button.dataset.manual] || "See the User Manual page for details.";
+  $("modalBody").textContent = manualContent[button.dataset.manual] || "Manual information will be added in a future version.";
   $("manualModal").hidden = false;
 }));
 on("closeModal", "click", () => { $("manualModal").hidden = true; });
 on("manualModal", "click", e => { if (e.target.id === "manualModal") e.currentTarget.hidden = true; });
 
-/* ══════════════════════════════════════════════════════════════════════
-   10. ESP32 TELEMETRY POLLING & REAL-TIME SSE
-   ══════════════════════════════════════════════════════════════════════ */
-function batteryConditionText(pct) {
-  if (pct >= 80) return "Good";
-  if (pct >= 50) return "Fair";
-  if (pct >= 20) return "Low";
-  return "Critical — charge now";
-}
+/* ---------------------------------------------------------------------
+ * TRIP HISTORY (client-side only, localStorage — no backend/DB involved)
+ * ------------------------------------------------------------------- */
+const TRIP_KEY = "haptiguide_trip_history";
+const TRIP_LIMIT = 25;
 
+function loadTrips() {
+  try { return JSON.parse(localStorage.getItem(TRIP_KEY)) || []; }
+  catch { return []; }
+}
+function storeTrips(trips) {
+  try { localStorage.setItem(TRIP_KEY, JSON.stringify(trips.slice(0, TRIP_LIMIT))); }
+  catch { /* storage full or disabled — history just won't persist */ }
+}
+function saveTrip(destinationKey, route) {
+  const d = destinations[destinationKey];
+  if (!d) return;
+  const trips = loadTrips();
+  trips.unshift({
+    destination: d.name,
+    destinationKey,
+    meters: Math.round(route.meters),
+    minutes: Math.max(1, Math.ceil(route.meters / WALK_SPEED_MPS / 60)),
+    at: new Date().toISOString()
+  });
+  storeTrips(trips);
+  renderTripHistory();
+}
+function formatTripDate(iso) {
+  const dt = new Date(iso);
+  return dt.toLocaleDateString("en-US", {day:"2-digit", month:"short"}) + " · " +
+         dt.toLocaleTimeString("en-US", {hour:"2-digit", minute:"2-digit"});
+}
+function renderTripHistory() {
+  const list = $("tripHistoryList");
+  if (!list) return;
+  const trips = loadTrips();
+  if (!trips.length) {
+    list.replaceChildren(Object.assign(document.createElement("div"), {
+      className: "trip-empty", textContent: "No trips yet. Start a navigation to save one here."
+    }));
+    return;
+  }
+  list.replaceChildren(...trips.map(trip => {
+    const row = document.createElement("div");
+    row.className = "trip-row";
+    row.innerHTML = `
+      <div class="trip-main">
+        <b>${trip.destination}</b>
+        <small>${formatTripDate(trip.at)} &middot; ${trip.meters} m &middot; ~${trip.minutes} min</small>
+      </div>
+      <button class="trip-repeat" type="button">Repeat</button>`;
+    row.querySelector(".trip-repeat").addEventListener("click", () => {
+      if ($("destinationSelect")) $("destinationSelect").value = trip.destinationKey;
+      setDestination(trip.destinationKey);
+      notify("Route set to " + trip.destination + " from history.");
+    });
+    return row;
+  }));
+}
+on("clearTripHistory", "click", () => {
+  storeTrips([]);
+  renderTripHistory();
+  notify("Trip history cleared.");
+});
+renderTripHistory();
+
+// Calculate and draw the initial route once on load.
+setDestination(currentDestination, true);
+
+/* ---------------------------------------------------------------------
+ * ESP32 telemetry polling (Flask GET /api/telemetry)
+ * ------------------------------------------------------------------- */
 function applyConnectionUI(isConnected) {
   const wasConnected = connected;
   connected = isConnected;
-
   if ($("headerConnection")) $("headerConnection").textContent = isConnected ? "Device Connected" : "Device Disconnected";
   if ($("headerDevice")) $("headerDevice").textContent = isConnected ? "ESP32 Online" : "ESP32 Offline";
-
-  const dot = $("statusDot");
-  if (dot) { dot.classList.toggle("online", isConnected); dot.classList.toggle("offline", !isConnected); }
-
-  ["deviceToggle", "deviceToggleDevice"].forEach(id => {
-    const btn = $(id);
-    if (!btn) return;
-    btn.textContent = isConnected ? "Connected" : "Disconnected";
-    btn.classList.toggle("disconnected", !isConnected);
-  });
-
-  ["ledDot", "ledDotDevice"].forEach(id => {
-    const el = $(id);
-    if (el) {
-      el.style.background = isConnected ? "#16a34a" : "#e23b4b";
-      el.style.boxShadow = isConnected ? "0 0 6px 3px rgba(22,163,74,0.4)" : "0 0 6px 3px rgba(226,59,75,0.3)";
-    }
-  });
-  ["ledText", "ledTextDevice"].forEach(id => {
-    const el = $(id);
-    if (el) el.textContent = isConnected ? "Green (Connected)" : "Red (Disconnected)";
-  });
-
+  const toggle = $("deviceToggle");
+  if (toggle) {
+    toggle.textContent = isConnected ? "Connected" : "Disconnected";
+    toggle.style.background = isConnected ? "#07813d" : "#c72c3d";
+  }
+  document.querySelectorAll(".status-dot").forEach(el => el.style.background = isConnected ? "#4bd45e" : "#ef4444");
+  if ($("ledDot")) $("ledDot").style.background = isConnected ? "#13a34a" : "#e23b4b";
+  if ($("ledText")) $("ledText").textContent = isConnected ? "Green (Connected)" : "Red (Disconnected)";
+  if (!isConnected && $("obstacleMark")) $("obstacleMark").style.display = "none";
   if (wasConnected && !isConnected && navigating) {
-    navigating = false;
-    if ($("startNav")) $("startNav").classList.remove("is-running");
-    if ($("startNavMap")) $("startNavMap").classList.remove("is-running");
-    if (settings.disconnectAlert) notify("ESP32 disconnected. Navigation stopped.");
+    stopDemoWalk("ESP32 disconnected · Demo Walk stopped");
+    notify("ESP32 disconnected. Demo Walk stopped.");
   }
 }
 
-let pollInFlight = false;
-let lastBatteryAlertAt = 0;
+// Looked up once instead of re-querying the DOM on every 1.5s poll tick.
+const _obstacleSmallEl = document.querySelector(".detected-list div:first-of-type small");
 
+let pollInFlight = false;
 async function pollEsp32Telemetry() {
-  if (pollInFlight) return;
+  if (pollInFlight) return;               // never stack requests on a slow network
   pollInFlight = true;
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 3000);
   try {
-    const response = await fetch("/api/telemetry", { cache: "no-store", signal: ctrl.signal });
+    const response = await fetch("/api/telemetry", {cache: "no-store", signal: ctrl.signal});
     if (!response.ok) throw new Error("HTTP " + response.status);
     const data = await response.json();
     applyConnectionUI(Boolean(data.connected));
 
-    if (data.wifi_ip) {
-      ["wifiIp", "wifiIpDevice", "settingIpDisplay"].forEach(id => { if ($(id)) $(id).textContent = data.wifi_ip; });
-    }
+    if ($("wifiIp") && data.wifi_ip) $("wifiIp").textContent = data.wifi_ip;
 
     if (data.battery !== null && data.battery !== undefined && !Number.isNaN(Number(data.battery))) {
       const pct = Math.max(0, Math.min(100, Number(data.battery)));
-      const cond = batteryConditionText(pct);
-      ["batteryText", "batteryTextDevice"].forEach(id => { if ($(id)) $(id).textContent = pct + "%"; });
-      ["batteryFill", "batteryFillDevice"].forEach(id => { if ($(id)) $(id).style.width = pct + "%"; });
-      ["batteryCondition", "batteryConditionDevice"].forEach(id => { if ($(id)) $(id).textContent = cond; });
-
-      if (settings.batteryAlert && pct <= settings.batteryThreshold && connected && Date.now() - lastBatteryAlertAt > 30000) {
-        lastBatteryAlertAt = Date.now();
-        notify(`⚠ Battery low: ${pct}%. Please charge the device.`);
-      }
+      if ($("batteryText")) $("batteryText").textContent = pct + "%";
+      if ($("batteryFill")) $("batteryFill").style.width = pct + "%";
     }
 
-    if (data.haptic_state) {
-      updateHapticAckUI(data.haptic_state.ack_status, Boolean(data.connected));
-    }
-
-    if (data.obstacles) renderObstacles(data.obstacles);
-
-    // Real indoor localization if ESP32 supplies coordinates
-    if (data.connected && data.pos_x != null && data.pos_y != null) {
-      if ($("trackingModeBadge")) $("trackingModeBadge").textContent = "Live Localization";
-      setUserAvatar(data.pos_x, data.pos_y, data.heading_deg);
-    }
-
-    const obstText = !connected ? "Not Detected"
-      : data.obstacle ? (data.distance_cm != null ? `Detected (${Number(data.distance_cm).toFixed(0)} cm)` : "Detected")
-      : "Not Detected";
-    if ($("obstacleStatus")) $("obstacleStatus").textContent = obstText;
     if ($("obstacleMark")) $("obstacleMark").style.display = connected && data.obstacle ? "" : "none";
-    if (connected && $("lastSeenDevice")) $("lastSeenDevice").textContent = "Just now";
+    if (!navigating) {
+      if (!connected) setMapStatus("ESP32 offline · waiting for telemetry");
+      else if (data.obstacle) setMapStatus("Obstacle reported by ESP32" + (data.distance_cm != null ? " · " + Number(data.distance_cm).toFixed(0) + " cm" : ""));
+      else setMapStatus("ESP32 connected · live telemetry received");
+    }
 
-    // Sensor fusion panel on Live View
-    if ($("fusionFrontDist")) $("fusionFrontDist").textContent = connected && data.distance_cm != null ? `${Number(data.distance_cm).toFixed(0)} cm` : "—";
-    if ($("fusionLeftDist"))  $("fusionLeftDist").textContent  = connected && data.left_cm != null ? `${Number(data.left_cm).toFixed(0)} cm` : "—";
-    if ($("fusionRightDist")) $("fusionRightDist").textContent = connected && data.right_cm != null ? `${Number(data.right_cm).toFixed(0)} cm` : "—";
-    if ($("fusionSensorStatus")) $("fusionSensorStatus").textContent = connected ? "ESP32 Online" : "Offline";
-  } catch {
+    const obstacleSmall = _obstacleSmallEl;
+    if (obstacleSmall && connected) {
+      obstacleSmall.textContent = data.obstacle
+        ? (data.distance_cm != null ? "(" + (Number(data.distance_cm) / 100).toFixed(2) + " m)" : "Detected")
+        : "Not Detected";
+    }
+  } catch (error) {
     applyConnectionUI(false);
   } finally {
     clearTimeout(timer);
     pollInFlight = false;
   }
 }
-
-let pollHandle = null;
-function updatePollInterval() {
-  if (pollHandle) clearInterval(pollHandle);
-  pollHandle = setInterval(pollEsp32Telemetry, Math.max(500, settings.pollInterval || 1500));
-}
-
-function initSSE() {
-  if (!window.EventSource) return;
-  let es = null;
-  let retryMs = 2000;
-
-  function connect() {
-    const url = window.HaptiAPI ? window.HaptiAPI.buildUrl("/api/events") : "/api/events";
-    es = new EventSource(url);
-    es.addEventListener("open", () => { retryMs = 2000; });
-    es.addEventListener("navigation_rerouted", e => {
-      const data = JSON.parse(e.data);
-      if (data.route) {
-        activeRoute = data.route;
-        renderMapRoutes(activeRoute, data.navigation?.blocked_route, data.navigation?.alternative_route);
-        updateNavInfoFromRoute(activeRoute);
-        if (settings.obstacleAlert) notify("Dynamic Reroute: Updated A* path active.");
-      }
-    });
-    es.addEventListener("haptic_command_acknowledged", () => {
-      updateHapticAckUI("acknowledged", true);
-      notify("✓ ESP32 acknowledged haptic motor command.");
-    });
-    es.addEventListener("device_disconnected", () => {
-      applyConnectionUI(false);
-      if (settings.disconnectAlert) notify("ESP32 device disconnected.");
-    });
-    es.addEventListener("device_connected", () => {
-      applyConnectionUI(true);
-    });
-    es.addEventListener("error", () => {
-      try { es.close(); } catch { /* ignore */ }
-      setTimeout(connect, retryMs);
-      retryMs = Math.min(20000, Math.round(retryMs * 1.5));
-    });
-  }
-  connect();
-}
-
-if (window.HaptiAPI && window.HaptiAPI.startHealthMonitor) {
-  window.HaptiAPI.startHealthMonitor(netInfo => {
-    if (netInfo.mobile_urls && netInfo.mobile_urls.length) {
-      if ($("mobileLanUrl")) $("mobileLanUrl").textContent = netInfo.mobile_urls.join(" | ");
-      notify(`LAN IP changed — Mobile URL: ${netInfo.mobile_urls[0]}`);
-    }
-  });
-}
-
-/* ── Sync Haptic ON/OFF toggle ────────────────────────────────────────── */
-["hapticToggle", "hapticToggleDevice"].forEach(id => {
-  on(id, "change", e => {
-    hapticsOn = e.target.checked;
-    const other = $(id === "hapticToggle" ? "hapticToggleDevice" : "hapticToggle");
-    if (other) other.checked = hapticsOn;
-    ["haptiguideText", "haptiguideTextDevice"].forEach(tid => {
-      const t = $(tid);
-      if (t && t.childNodes[0]) t.childNodes[0].textContent = hapticsOn ? "ON\u00a0" : "OFF\u00a0";
-    });
-    notify(hapticsOn ? "Haptic guidance enabled." : "Haptic guidance disabled.");
-  });
-});
-
-on("floorSelect", "change", e => {
-  applyFloor(e.target.value);
-});
-
-/* ══════════════════════════════════════════════════════════════════════
-   BOOT
-   ══════════════════════════════════════════════════════════════════════ */
-loadLocalSettings();
-initSettingsBindings();
-populateSettingsControls();
-renderHapticGuide();
-updateClock();
-
-// Load authoritative server settings on startup
-fetch("/api/settings").then(r => r.json()).then(d => {
-  if (d && d.ok && d.settings) {
-    settings = { ...settings, ...d.settings };
-    saveLocalSettings();
-    populateSettingsControls();
-    updatePollInterval();
-  }
-}).catch(() => {});
-
-fetch("/api/floors").then(r => r.json()).then(d => {
-  if (d && d.ok && d.floors) FLOORS_META = d.floors;
-}).catch(() => {});
-
-setDestination(currentDestination, true);
-fetchAndRenderTrips();
 pollEsp32Telemetry();
-updatePollInterval();
-initSSE();
+let pollHandle = setInterval(pollEsp32Telemetry, 1500);
 
-window.addEventListener("DOMContentLoaded", () => {
-  const activeBtn = qs(".nav-item.active");
-  if (activeBtn) positionIndicator(activeBtn);
-});
-
-/* ══════════════════════════════════════════════════════════════════════
-   11. LIVE VIEW — ESP32-CAM STREAM & LOCAL YOLO VISION INTEGRATION
-   ══════════════════════════════════════════════════════════════════════ */
-let _streamAttached = false;
-let _visionPollHandle = null;
-
-function setStreamImgActive(shouldShow) {
-  const img = $("liveStreamImg");
-  const overlay = $("lvOfflineOverlay");
-  if (!img || !overlay) return;
-  if (shouldShow) {
-    if (!_streamAttached) {
-      img.src = "/api/camera/stream?t=" + Date.now();
-      _streamAttached = true;
-    }
-    img.style.display = "block";
-    overlay.style.display = "none";
+// Pause polling while the tab/window isn't visible, resume instantly when it
+// is — avoids background network + redraw churn on phones and extra tabs.
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) {
+    clearInterval(pollHandle);
   } else {
-    if (_streamAttached) {
-      img.removeAttribute("src");
-      _streamAttached = false;
-    }
-    img.style.display = "none";
-    overlay.style.display = "flex";
-  }
-}
-
-function renderBboxes(detections = []) {
-  const svg = $("visionBboxOverlay");
-  if (!svg) return;
-  svg.innerHTML = "";
-  detections.forEach(d => {
-    if (!d.bbox || d.bbox.length !== 4) return;
-    const [x1, y1, x2, y2] = d.bbox.map(v => v * 100);
-    const w = Math.max(1, x2 - x1);
-    const h = Math.max(1, y2 - y1);
-    const color = d.direction === "front" ? "#ef4444" : "#22c55e";
-
-    const rect = document.createElementNS("http://www.w3.org/2000/svg", "rect");
-    rect.setAttribute("x", x1.toFixed(2));
-    rect.setAttribute("y", y1.toFixed(2));
-    rect.setAttribute("width", w.toFixed(2));
-    rect.setAttribute("height", h.toFixed(2));
-    rect.setAttribute("fill", "none");
-    rect.setAttribute("stroke", color);
-    rect.setAttribute("stroke-width", "0.6");
-
-    const labelBg = document.createElementNS("http://www.w3.org/2000/svg", "rect");
-    labelBg.setAttribute("x", x1.toFixed(2));
-    labelBg.setAttribute("y", Math.max(0, y1 - 4.2).toFixed(2));
-    labelBg.setAttribute("width", "24");
-    labelBg.setAttribute("height", "4.2");
-    labelBg.setAttribute("fill", color);
-
-    const text = document.createElementNS("http://www.w3.org/2000/svg", "text");
-    text.setAttribute("x", (x1 + 0.8).toFixed(2));
-    text.setAttribute("y", Math.max(3, y1 - 1.1).toFixed(2));
-    text.setAttribute("fill", "#ffffff");
-    text.setAttribute("font-size", "2.6");
-    text.setAttribute("font-weight", "bold");
-    text.textContent = `${d.class} ${Math.round((d.confidence || 0) * 100)}%`;
-
-    svg.appendChild(rect);
-    svg.appendChild(labelBg);
-    svg.appendChild(text);
-  });
-}
-
-async function pollVisionAndCamera() {
-  try {
-    const [camRes, detRes] = await Promise.all([
-      fetch("/api/camera/status", { cache: "no-store" }),
-      fetch("/api/vision/detections", { cache: "no-store" }),
-    ]);
-    const cam = await camRes.json();
-    const det = await detRes.json();
-
-    // Camera connection & metrics
-    const badge = $("camConnBadge");
-    if (badge) {
-      badge.classList.remove("pending", "acknowledged", "offline");
-      if (cam.connected) {
-        badge.classList.add("acknowledged");
-        badge.textContent = "ESP32-CAM Connected";
-      } else if (cam.status === "connecting") {
-        badge.classList.add("pending");
-        badge.textContent = "Connecting…";
-      } else {
-        badge.classList.add("offline");
-        badge.textContent = "ESP32-CAM Offline";
-      }
-    }
-    if ($("camFpsText")) $("camFpsText").textContent = (cam.fps || 0).toFixed(1);
-    if ($("camResText")) $("camResText").textContent = cam.resolution || "—";
-    if ($("visionBackendText")) $("visionBackendText").textContent = det.inference_backend || "—";
-    if ($("visionInferencePill")) {
-      $("visionInferencePill").textContent = !det.detection_enabled
-        ? "Detection: OFF"
-        : det.model_ready
-          ? `YOLO Ready (${det.last_inference_ms} ms)`
-          : `Model Unavailable (${det.inference_backend})`;
-    }
-
-    if ($("lvOfflineTitle")) {
-      $("lvOfflineTitle").textContent = cam.status === "connecting" ? "Connecting to ESP32-CAM…" : "ESP32-CAM Offline";
-    }
-    if ($("lvOfflineSub")) {
-      $("lvOfflineSub").textContent = cam.last_error
-        ? `Status: ${cam.last_error}`
-        : "Configure your ESP32-CAM stream URL below and click Start Stream.";
-    }
-
-    setStreamImgActive(Boolean(cam.running && cam.connected));
-
-    // Detections overlay & list
-    const list = det.detections || [];
-    renderBboxes(cam.connected && det.detection_enabled ? list : []);
-    if ($("visionCountBadge")) $("visionCountBadge").textContent = String(list.length);
-
-    const detListEl = $("visionDetectionList");
-    if (detListEl) {
-      if (!list.length) {
-        detListEl.innerHTML = `<div class="trip-empty" style="padding:14px">${
-          !cam.connected ? "Camera offline." : !det.model_ready ? "YOLO model not loaded." : "No objects detected."
-        }</div>`;
-      } else {
-        detListEl.innerHTML = list.map(d => `
-          <div class="lv-det-row">
-            <b>${d.class} <small style="color:var(--text-muted)">(${d.direction})</small></b>
-            <span>${Math.round(d.confidence * 100)}%</span>
-          </div>`).join("");
-      }
-    }
-
-    // Sensor fusion object readout
-    const primary = list[0];
-    if ($("fusionObject")) $("fusionObject").textContent = primary ? primary.class : "—";
-    if ($("fusionDirection")) $("fusionDirection").textContent = primary ? primary.direction : "—";
-    if ($("fusionConfidence")) $("fusionConfidence").textContent = primary ? `${Math.round(primary.confidence * 100)}%` : "—";
-
-    // Detection history
-    const histEl = $("visionHistoryList");
-    const hist = det.history || [];
-    if (histEl) {
-      if (!hist.length) {
-        histEl.innerHTML = `<div class="trip-empty" style="padding:14px">No detections recorded yet.</div>`;
-      } else {
-        histEl.innerHTML = hist.slice(0, 12).map(h => `
-          <div class="lv-det-row">
-            <span><b>${h.class}</b> · ${h.direction}</span>
-            <small style="color:var(--text-muted)">${Math.round(h.confidence * 100)}% · ${new Date(h.timestamp).toLocaleTimeString()}</small>
-          </div>`).join("");
-      }
-    }
-  } catch { /* ignore transient poll errors */ }
-}
-
-on("camStartBtn", "click", async () => {
-  const url = $("camUrlInput") ? $("camUrlInput").value.trim() : "";
-  const user = $("camUserInput") ? $("camUserInput").value.trim() : "";
-  const password = $("camPassInput") ? $("camPassInput").value : "";
-  const body = {};
-  if (url) body.url = url;
-  if (user) body.user = user;
-  if (password) body.password = password;
-  try {
-    const res = await fetch("/api/camera/start", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
-    const data = await safeJson(res);
-    if (!res.ok || !data.ok) { notify(data.error || "Could not start stream."); return; }
-    notify("ESP32-CAM stream started.");
-    pollVisionAndCamera();
-  } catch (err) {
-    notify("Camera start error: " + err.message);
+    pollEsp32Telemetry();
+    pollHandle = setInterval(pollEsp32Telemetry, 1500);
   }
 });
-
-on("camStopBtn", "click", async () => {
-  await fetch("/api/camera/stop", { method: "POST" });
-  setStreamImgActive(false);
-  renderBboxes([]);
-  notify("Camera stream stopped.");
-  pollVisionAndCamera();
-});
-
-on("camReconnectBtn", "click", async () => {
-  setStreamImgActive(false);
-  await fetch("/api/camera/stop", { method: "POST" });
-  const res = await fetch("/api/camera/start", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
-  const data = await safeJson(res);
-  notify(data.ok ? "Reconnecting to ESP32-CAM…" : (data.error || "Reconnect failed."));
-  pollVisionAndCamera();
-});
-
-on("camSnapshotBtn", "click", async () => {
-  try {
-    const res = await fetch("/api/camera/snapshot", { method: "POST" });
-    const data = await safeJson(res);
-    if (!res.ok || !data.ok) { notify(data.error || "Snapshot failed."); return; }
-    if ($("snapshotPreviewBox")) $("snapshotPreviewBox").style.display = "block";
-    if ($("snapshotPreviewImg")) $("snapshotPreviewImg").src = data.url;
-    notify(`Snapshot saved: ${data.filename}`);
-  } catch (err) {
-    notify("Snapshot error: " + err.message);
-  }
-});
-
-on("camFullscreenBtn", "click", () => {
-  const el = $("lvVideoContainer");
-  if (!el) return;
-  if (!document.fullscreenElement) el.requestFullscreen?.();
-  else document.exitFullscreen?.();
-});
-
-on("visionConfSlider", "input", e => {
-  if ($("valVisionConf")) $("valVisionConf").textContent = `${e.target.value}%`;
-});
-
-async function pushVisionConfig() {
-  const payload = {
-    detection_enabled: $("visionDetectToggle") ? $("visionDetectToggle").checked : true,
-    confidence_threshold: $("visionConfSlider") ? Number($("visionConfSlider").value) / 100 : 0.45,
-    inference_every_n: $("visionSkipSelect") ? Number($("visionSkipSelect").value) : 4,
-  };
-  const url = $("camUrlInput") ? $("camUrlInput").value.trim() : "";
-  const user = $("camUserInput") ? $("camUserInput").value.trim() : "";
-  const pass = $("camPassInput") ? $("camPassInput").value : "";
-  if (url) payload.camera_url = url;
-  if (user) payload.camera_user = user;
-  if (pass) payload.camera_pass = pass;
-
-  const res = await fetch("/api/vision/config", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
-  const data = await safeJson(res);
-  if (!res.ok || !data.ok) notify(data.error || "Config update failed.");
-  else notify("Camera & AI config updated.");
-  pollVisionAndCamera();
-}
-
-on("visionDetectToggle", "change", pushVisionConfig);
-on("saveCameraConfigBtn", "click", pushVisionConfig);
-
-// Poll camera/vision status at 1s when Live View is active, or 4s otherwise
-_visionPollHandle = setInterval(() => {
-  if (!document.hidden && currentPage === "liveview") pollVisionAndCamera();
-}, 1000);
-pollVisionAndCamera();
-
-/* ══════════════════════════════════════════════════════════════════════
-   12. MOBILE TOUCH PINCH-ZOOM, OFFLINE SYNC & PWA REGISTRATION
-   ══════════════════════════════════════════════════════════════════════ */
-(function initMobileTouchPinchZoom() {
-  const stage = $("mapStage");
-  if (!stage) return;
-  let pinchStartDist = 0;
-  let pinchStartZoom = 1;
-
-  stage.addEventListener("touchstart", e => {
-    if (e.touches.length === 2) {
-      isPanning = false;
-      const dx = e.touches[0].clientX - e.touches[1].clientX;
-      const dy = e.touches[0].clientY - e.touches[1].clientY;
-      pinchStartDist = Math.hypot(dx, dy) || 1;
-      pinchStartZoom = zoom;
-    }
-  }, { passive: true });
-
-  stage.addEventListener("touchmove", e => {
-    if (e.touches.length === 2 && pinchStartDist > 0) {
-      const dx = e.touches[0].clientX - e.touches[1].clientX;
-      const dy = e.touches[0].clientY - e.touches[1].clientY;
-      const dist = Math.hypot(dx, dy);
-      zoom = Math.max(0.8, Math.min(2.5, +(pinchStartZoom * (dist / pinchStartDist)).toFixed(2)));
-      applyMapTransform();
-    }
-  }, { passive: true });
-
-  stage.addEventListener("touchend", () => { pinchStartDist = 0; }, { passive: true });
-})();
-
-/* Backend Connectivity & Offline Mode UI */
-function updateBackendIndicator(online, errMsg = null) {
-  const dot = $("backendDot");
-  const txt = $("backendStatusText");
-  const sub = $("networkModeText");
-  const dev = $("backendStatusDevice");
-  if (dot) {
-    dot.classList.toggle("online", online);
-    dot.classList.toggle("offline", !online);
-  }
-  if (txt) txt.textContent = online ? "Backend Online" : "Offline Mode";
-  if (sub) sub.textContent = online ? "Live Mode" : (errMsg || "Cached Maps & Settings");
-  if (dev) dev.textContent = online ? "Connected" : `Offline (${errMsg || "Unreachable"})`;
-}
-
-if (window.HaptiAPI) {
-  window.HaptiAPI.onStatusChange(st => updateBackendIndicator(st.online, st.error));
-}
-
-window.addEventListener("offline", () => {
-  updateBackendIndicator(false, "No network connection");
-  notify("Offline Mode: cached floor plans & saved trips remain available.");
-});
-
-window.addEventListener("online", async () => {
-  updateBackendIndicator(true);
-  notify("Network restored — syncing queued data…");
-  if (window.HaptiOffline && window.HaptiAPI) {
-    const synced = await window.HaptiOffline.flushSyncQueue(window.HaptiAPI.apiFetch);
-    if (synced > 0) notify(`Synced ${synced} offline item(s) to server.`);
-  }
-  pollEsp32Telemetry();
-  fetchAndRenderTrips();
-});
-
-/* Custom Backend URL for Mobile LAN / Hotspot */
-if ($("settingBackendUrl") && window.HaptiAPI) {
-  $("settingBackendUrl").value = window.HaptiAPI.getBaseUrl();
-}
-on("applyBackendUrlBtn", "click", () => {
-  if (!window.HaptiAPI) return;
-  const val = $("settingBackendUrl") ? $("settingBackendUrl").value : "";
-  const res = window.HaptiAPI.setBaseUrl(val);
-  if (!res.ok) { notify(res.error); return; }
-  notify(`Backend URL set to ${res.url}`);
-  pollEsp32Telemetry();
-});
-
-/* Fetch Ubuntu PC LAN URL for Mobile Connection Info */
-(function loadNetworkInfo() {
-  const fetchFn = window.HaptiAPI ? window.HaptiAPI.apiFetch : fetch;
-  fetchFn("/api/network-info").then(r => r.json()).then(d => {
-    if (d && d.ok && d.mobile_urls && d.mobile_urls.length && $("mobileLanUrl")) {
-      $("mobileLanUrl").textContent = d.mobile_urls.join(" | ");
-    }
-  }).catch(() => {});
-})();
-
-/* Cache floor metadata & routes in IndexedDB for offline use */
-(function cacheFloorsOffline() {
-  if (!window.HaptiOffline) return;
-  window.addEventListener("load", async () => {
-    if (FLOORS_META) {
-      await window.HaptiOffline.kvSet("floors_meta", FLOORS_META);
-    } else {
-      const cached = await window.HaptiOffline.kvGet("floors_meta");
-      if (cached) FLOORS_META = cached;
-    }
-  });
-})();
-
-/* PWA Installation & Service Worker Registration */
-let _deferredInstallPrompt = null;
-const isStandalone = window.matchMedia && window.matchMedia("(display-mode: standalone)").matches;
-if ($("pwaStatusText")) {
-  $("pwaStatusText").textContent = isStandalone ? "Installed (Standalone App)" : "Browser Mode (Installable)";
-}
-
-window.addEventListener("beforeinstallprompt", e => {
-  e.preventDefault();
-  _deferredInstallPrompt = e;
-  if ($("pwaInstallBtn")) $("pwaInstallBtn").hidden = false;
-  if ($("settingsInstallBtn")) $("settingsInstallBtn").hidden = false;
-});
-
-async function triggerPwaInstall() {
-  if (!_deferredInstallPrompt) {
-    notify("Open Chrome menu (⋮) → Add to Home Screen to install.");
-    return;
-  }
-  _deferredInstallPrompt.prompt();
-  const choice = await _deferredInstallPrompt.userChoice;
-  _deferredInstallPrompt = null;
-  if ($("pwaInstallBtn")) $("pwaInstallBtn").hidden = true;
-  if ($("settingsInstallBtn")) $("settingsInstallBtn").hidden = true;
-  if (choice && choice.outcome === "accepted") {
-    notify("HaptiGuide AI installed!");
-    if ($("pwaStatusText")) $("pwaStatusText").textContent = "Installed (Standalone App)";
-  }
-}
-on("pwaInstallBtn", "click", triggerPwaInstall);
-on("settingsInstallBtn", "click", triggerPwaInstall);
-
-window.addEventListener("appinstalled", () => {
-  if ($("pwaInstallBtn")) $("pwaInstallBtn").hidden = true;
-  if ($("settingsInstallBtn")) $("settingsInstallBtn").hidden = true;
-  if ($("pwaStatusText")) $("pwaStatusText").textContent = "Installed (Standalone App)";
-  notify("HaptiGuide AI installed to Home Screen.");
-});
-
-if ("serviceWorker" in navigator) {
-  window.addEventListener("load", () => {
-    navigator.serviceWorker.register("/service-worker.js", { scope: "/" }).then(reg => {
-      reg.addEventListener("updatefound", () => {
-        const nw = reg.installing;
-        if (!nw) return;
-        nw.addEventListener("statechange", () => {
-          if (nw.state === "installed" && navigator.serviceWorker.controller) {
-            nw.postMessage({ type: "SKIP_WAITING" });
-            notify("HaptiGuide AI updated to latest version.");
-          }
-        });
-      });
-    }).catch(() => {});
-  });
-}

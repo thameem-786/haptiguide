@@ -2,20 +2,12 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#14243B">
-<meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<title>HaptiGuide AI — Smart Haptic Navigation</title>
-<link rel="manifest" href="/manifest.json">
-<link rel="icon" type="image/png" sizes="192x192" href="{{ url_for('static', filename='icons/icon-192.png') }}">
-<link rel="apple-touch-icon" href="{{ url_for('static', filename='icons/apple-touch-icon.png') }}">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HaptiGuide Dashboard</title>
 <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body>
 
-<!-- ═══════════════════ TOP BAR ═══════════════════ -->
 <header class="topbar">
   <div class="brand">
     <div class="brand-mark">
@@ -28,1183 +20,236 @@
   </div>
   <div class="top-status">
     <div class="top-card">
-      <i class="status-dot offline" id="statusDot"></i>
-      <div>
-        <b id="headerConnection">Device Disconnected</b>
-        <small id="headerDevice">ESP32 Offline</small>
-      </div>
+      <i class="status-dot" style="background:#ef4444"></i>
+      <div><b id="headerConnection">Device Disconnected</b><small id="headerDevice">ESP32 Offline</small></div>
     </div>
     <div class="top-card">
-      <span class="wifi-icon">📶</span>
+      <span class="wifi-icon">&#128246;</span>
       <div><b>Wi-Fi</b><small id="wifiIp">Waiting for ESP32</small></div>
     </div>
     <div class="top-card date-card">
-      <span class="wifi-icon">📅</span>
+      <span class="wifi-icon" style="color:#9db0c9">&#128197;</span>
       <div><b id="dateText">--</b><small id="timeText">--</small></div>
     </div>
-    <div class="top-card backend-card" id="backendStatusCard">
-      <i class="status-dot online" id="backendDot"></i>
-      <div><b id="backendStatusText">Backend Online</b><small id="networkModeText">Live Mode</small></div>
-    </div>
-    <button type="button" class="pwa-install-btn" id="pwaInstallBtn" hidden>📲 Install App</button>
   </div>
 </header>
 
 <div class="app-shell">
-
-  <!-- ═══════════════════ SIDEBAR ═══════════════════ -->
-  <nav class="sidebar" id="sidebar">
-    <div class="sidebar-indicator" id="sidebarIndicator"></div>
-
-    <button class="nav-item active" data-page="dashboard">
-      <span>🏠</span>Dashboard
-    </button>
-    <button class="nav-item" data-page="map">
-      <span>🗺</span>Map &amp; Navigation
-    </button>
-    <button class="nav-item" data-page="destination">
-      <span>📍</span>Destination
-    </button>
-    <button class="nav-item" data-page="liveview">
-      <span>📷</span>Live View
-    </button>
-    <button class="nav-item" data-page="device">
-      <span>📱</span>Device Status
-    </button>
-    <button class="nav-item" data-page="trips">
-      <span>🕑</span>Trip History
-    </button>
-    <button class="nav-item" data-page="manual">
-      <span>📖</span>User Manual
-    </button>
-    <button class="nav-item" data-page="settings">
-      <span>⚙</span>Settings
-    </button>
+  <nav class="sidebar">
+    <button class="nav-item active" data-page="Dashboard"><span>&#127968;</span>Dashboard</button>
+    <button class="nav-item" data-page="Map & Navigation"><span>&#128506;</span>Map &amp; Navigation</button>
+    <button class="nav-item" data-page="Destination"><span>&#128205;</span>Destination</button>
+    <button class="nav-item" data-page="Live View"><span>&#128247;</span>Live View</button>
+    <button class="nav-item" data-page="Device Status"><span>&#128225;</span>Device Status</button>
+    <button class="nav-item" data-page="Trip History"><span>&#128337;</span>Trip History</button>
+    <button class="nav-item" data-page="User Manual"><span>&#128214;</span>User Manual</button>
+    <button class="nav-item" data-page="Settings"><span>&#9881;</span>Settings</button>
+    <div class="sidebar-bottom"><i class="tiny-dot"></i> Prototype &middot; not a certified mobility aid</div>
   </nav>
 
-  <!-- ═══════════════════ CONTENT ═══════════════════ -->
   <main class="content">
 
-    <!-- ─────────────────────────────────────────────
-         PAGE: Dashboard (default visible)
-         ───────────────────────────────────────────── -->
-    <div class="page-section active" id="page-dashboard">
+    <section class="panel command-row">
+      <label class="destination-picker">Select Destination
+        <select id="destinationSelect">
+          <option value="e201">Communication Lab (E201)</option>
+          <option value="e202">VLSI Lab (E202)</option>
+          <option value="e203">Embedded Lab (E203)</option>
+          <option value="male">Restroom (Male)</option>
+          <option value="e204" selected>Electronics Lab (E204)</option>
+          <option value="e205">Faculty Room (E205)</option>
+          <option value="lift">Lift</option>
+          <option value="stairs1">Staircase (ST-1)</option>
+          <option value="stairs2">Staircase (ST-2)</option>
+          <option value="e206">Classroom (E206)</option>
+          <option value="e207">Project Lab (E207)</option>
+          <option value="e208">Seminar Hall (E208)</option>
+          <option value="female">Restroom (Female)</option>
+          <option value="open">Open Area</option>
+        </select>
+      </label>
+      <button class="start-button" id="startNav"><span>&#9654;</span>Start Navigation</button>
+      <button class="stop-button" id="stopNav"><span>&#9632;</span>Stop</button>
+    </section>
 
-      <!-- Command Row -->
-      <section class="panel command-row">
-        <label class="destination-picker">
-          <span style="font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.5px;color:#526a88;">Select Destination</span>
-          <select id="destinationSelect">
-            <option value="e201">Communication Lab (E201)</option>
-            <option value="e202">VLSI Lab (E202)</option>
-            <option value="e203">Embedded Lab (E203)</option>
-            <option value="male">Restroom (Male)</option>
-            <option value="e204" selected>Electronics Lab (E204)</option>
-            <option value="e205">Faculty Room (E205)</option>
-            <option value="lift">Lift</option>
-            <option value="stairs1">Staircase (ST-1)</option>
-            <option value="stairs2">Staircase (ST-2)</option>
-            <option value="e206">Classroom (E206)</option>
-            <option value="e207">Project Lab (E207)</option>
-            <option value="e208">Seminar Hall (E208)</option>
-            <option value="female">Restroom (Female)</option>
-            <option value="open">Open Area</option>
-          </select>
-        </label>
-        <button class="start-button" id="startNav"><span>▶</span>Start Navigation</button>
-        <button class="stop-button" id="stopNav"><span>■</span>Stop</button>
-      </section>
+    <div class="main-grid">
 
-      <!-- Main Grid -->
-      <div class="main-grid">
-
-        <!-- Indoor Map Slot (shared with Map & Navigation page) -->
-        <div id="dashboardMapSlot">
-        <section class="panel map-card" id="sharedMapCard">
-          <div class="map-titlebar">
-            <b>Indoor Map — MCET ECE Block</b>
-            <div class="map-toolbar-actions">
-              <div class="map-tool-group" role="group" aria-label="Map view controls">
-                <button type="button" class="map-tool-btn" id="centerOnUserBtn" title="Centre the map on your position" aria-label="Centre on my position">
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4"/><circle cx="12" cy="12" r="7.6"/></svg>
-                  <span>Me</span>
-                </button>
-                <button type="button" class="map-tool-btn" id="fitRouteBtn" title="Zoom to fit the planned route" aria-label="Fit route in view">
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/><path d="M8 16l3-4 2 2 3-5"/></svg>
-                  <span>Route</span>
-                </button>
-                <button type="button" class="map-tool-btn" id="resetMapViewBtn" title="Reset pan and zoom" aria-label="Reset map view">
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.6-5.9"/><path d="M4 4v4.5h4.5"/></svg>
-                  <span>Reset</span>
-                </button>
-                <span class="map-zoom-readout" id="mapZoomReadout" title="Current zoom level" aria-live="polite">100%</span>
-              </div>
-              <label>Floor
-                <select id="floorSelect"><option>Floor 2</option><option>Floor 1</option><option>Ground Floor</option></select>
-              </label>
-            </div>
-          </div>
-          <div class="map-stage" id="mapStage">
-            <div class="map-legend">
-              <div><i class="legend-dot blue"></i> User Position</div>
-              <div><i class="legend-pin"></i> Destination</div>
-              <div><i class="line-sample green"></i> A* Planned Route</div>
-              <div><i class="line-sample red"></i> Blocked Path</div>
-              <div><i class="line-sample blue-line"></i> Alternative Route</div>
-              <div><span class="cross">&times;</span> Obstacle Detected</div>
-            </div>
-
-            <svg id="floorMap" viewBox="0 0 1536 880" role="img" aria-label="Floor plan with planned route">
-              <image id="floorMapImage" href="{{ url_for('static', filename='floorplan.png') }}" x="0" y="0" width="1536" height="1024"/>
-
-              <g id="roomClickTargets" fill="transparent" style="cursor:pointer">
-                <rect data-destination="e201" x="235" y="45"  width="295" height="177"/>
-                <rect data-destination="e202" x="545" y="45"  width="345" height="177"/>
-                <rect data-destination="e203" x="905" y="45"  width="365" height="177"/>
-                <rect data-destination="male" x="1295" y="45" width="180" height="185"/>
-                <rect data-destination="e204" x="1213" y="312" width="262" height="156"/>
-                <rect data-destination="e205" x="60"  y="312" width="260" height="158"/>
-                <rect data-destination="lift" x="180" y="488" width="140" height="67"/>
-                <rect data-destination="stairs1" x="60"  y="45"  width="155" height="175"/>
-                <rect data-destination="stairs2" x="60"  y="668" width="155" height="170"/>
-                <rect data-destination="e206" x="235" y="685" width="373" height="153"/>
-                <rect data-destination="e207" x="625" y="685" width="362" height="153"/>
-                <rect data-destination="e208" x="1003" y="685" width="472" height="153"/>
-                <rect data-destination="female" x="1295" y="485" width="180" height="183"/>
-                <rect data-destination="open"  x="685" y="373" width="157" height="172"/>
-              </g>
-
-              <path id="blockedRoute"   d="" fill="none" stroke="#e43d4c" stroke-width="7"  stroke-dasharray="14 10" stroke-linecap="round" stroke-linejoin="round"/>
-              <path id="alternateRoute" d="" fill="none" stroke="#1671f9" stroke-width="7"  stroke-dasharray="14 10" stroke-linecap="round" stroke-linejoin="round"/>
-              <path id="plannedRoute"   d="" fill="none" stroke="#0f9652" stroke-width="8"  stroke-dasharray="16 11" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-
-              <g id="dynamicObstaclesLayer" pointer-events="none"></g>
-
-              <g id="obstacleMark" transform="translate(405 520)" style="display:none" pointer-events="none">
-                <path d="M-16 -16 16 16M16 -16-16 16" stroke="#df243a" stroke-width="9" stroke-linecap="round"/>
-              </g>
-
-              <!-- Animated Human User Position Marker -->
-              <g id="userAvatarGroup" transform="translate(420 640)" pointer-events="none">
-                <circle class="user-pulse-ring" r="24" fill="#2563EB" fill-opacity="0.28"/>
-                <g id="userAvatarHeading" transform="rotate(0)">
-                  <path d="M0 -34 L-12 -10 L12 -10 Z" fill="#2563EB" fill-opacity="0.25"/>
-                  <g id="userAvatarBody">
-                    <ellipse cx="0" cy="0" rx="16" ry="10" fill="#14243B" stroke="#ffffff" stroke-width="3"/>
-                    <circle cx="0" cy="-2" r="7" fill="#2563EB" stroke="#ffffff" stroke-width="2.5"/>
-                  </g>
-                </g>
-              </g>
-
-              <!-- Destination marker -->
-              <g id="destinationMarker" transform="translate(0 0)" style="display:none" pointer-events="none">
-                <path d="M0 0C-5-12-19-24-19-37a19 19 0 1 1 38 0C19-24 5-12 0 0Z" fill="#e5243f" stroke="#fff" stroke-width="4"/>
-                <circle cy="-37" r="7" fill="#fff"/>
-              </g>
-            </svg>
-
-            <div class="map-zoom">
-              <button id="zoomIn"  aria-label="Zoom in">+</button>
-              <button id="zoomOut" aria-label="Zoom out">&minus;</button>
-            </div>
-          </div>
-          <div class="map-preview-bar">
-            <span class="preview-badge" id="trackingModeBadge">Route Preview (Simulated)</span>
-            <button type="button" class="preview-btn" id="simulateWalkBtn">▶ Simulate Walk</button>
-            <button type="button" class="preview-btn secondary" id="resetWalkBtn">↺ Reset Position</button>
-            <span id="walkProgressText" style="font-size:11px;color:var(--text-muted);margin-left:auto">At Start</span>
-          </div>
-          <div class="map-footer">
-            <span id="mapStatus"><i class="tiny-dot"></i> Ready</span>
-            <span id="algoLabel">A* 4-dir Manhattan · MCET ECE Floor 2</span>
-          </div>
-        </section>
-        </div><!-- #dashboardMapSlot -->
-
-        <!-- Right Column -->
-        <div class="right-column">
-
-          <!-- Navigation Info -->
-          <section class="panel nav-info">
-            <h3>Navigation Info</h3>
-            <div class="nav-info-inner">
-              <div class="turn-icon" id="turnIcon">&uarr;</div>
-              <div class="next-turn">
-                <small>Next Instruction</small>
-                <b id="nextInstruction">Go Forward</b>
-                <span id="turnDistance">&mdash;</span>
-              </div>
-              <div class="vertical-rule"></div>
-              <div class="eta-icon">⏱</div>
-              <div class="eta-info">
-                <small>ETA</small>
-                <b id="eta">&mdash;</b>
-                <span id="remainingDistance">Distance Remaining: &mdash;</span>
-              </div>
-            </div>
-          </section>
-
-          <!-- Live Camera View (no DEMO badge) -->
-          <section class="panel camera-panel">
-            <div class="dark-panel-heading">
-              <span>📷</span> Live Camera View
-              <span class="camera-status-badge"><i></i>Simulated View</span>
-            </div>
-            <div class="camera-content">
-              <div class="camera-scene">
-                <div class="hall ceiling"></div>
-                <div class="hall-floor"></div>
-                <div class="hall-left"></div>
-                <div class="hall-right"></div>
-                <div class="hall-door door-one"></div>
-                <div class="hall-door door-two"></div>
-                <div class="plant"><i></i><b></b></div>
-                <div class="detect-box"><span>Plant</span></div>
-              </div>
-              <div class="detected-list">
-                <b>Detected Objects</b>
-                <div>
-                  <span class="object-icon person-icon">⚠</span>
-                  <span>
-                    <span>Obstacle (ESP32)</span>
-                    <small id="obstacleStatus">Not Detected</small>
-                  </span>
-                </div>
-                <div>
-                  <span class="object-icon plant-icon">🌿</span>
-                  <span><span>Plant</span><small>Illustrated</small></span>
-                </div>
-                <div>
-                  <span class="object-icon door-icon">🚪</span>
-                  <span><span>Door</span><small>Illustrated</small></span>
-                </div>
-                <div>
-                  <span class="object-icon stairs-icon">🧑</span>
-                  <span><span>Person</span><small>Illustrated</small></span>
-                </div>
-              </div>
-            </div>
-          </section>
-
-          <!-- ESP32 Device Status — GPS REMOVED -->
-          <section class="panel device-panel">
-            <div class="dark-panel-heading">
-              <span>📱</span> ESP32 Device Status
-              <button class="connected-pill disconnected" id="deviceToggle">Disconnected</button>
-            </div>
-            <div class="device-content">
-
-              <!-- LEFT: Battery -->
-              <div class="device-stat">
-                <span class="stat-icon green-icon">🔋</span>
-                <div>
-                  <small>Battery</small>
-                  <b id="batteryText">Unknown</b>
-                  <div class="battery-bar"><i id="batteryFill" style="width:0%"></i></div>
-                  <span class="battery-condition" id="batteryCondition">Awaiting data</span>
-                </div>
-              </div>
-
-              <!-- RIGHT: HaptiGuide + LED -->
-              <div class="device-stat haptiguide-stat">
-                <span class="stat-icon teal-icon">📻</span>
-                <div>
-                  <small>HaptiGuide</small>
-                  <b id="haptiguideText">
-                    ON&nbsp;
-                    <label class="switch">
-                      <input type="checkbox" id="hapticToggle" checked>
-                      <span></span>
-                    </label>
-                  </b>
-                  <small style="margin-top:7px;display:block">LED Status</small>
-                  <div class="led-line">
-                    <i id="ledDot" style="background:#e23b4b"></i>
-                    <b id="ledText">Red (Disconnected)</b>
-                  </div>
-                </div>
-              </div>
-
-            </div>
-          </section>
-
-        </div><!-- .right-column -->
-      </div><!-- .main-grid -->
-
-      <!-- Trip History -->
-      <section class="panel trip-history-panel">
-        <div class="section-heading">
-          <span class="book-badge">🕑</span>
-          <h3>Trip History</h3>
-          <button class="clear-history-btn" id="clearTripHistory" type="button">Clear</button>
-        </div>
-        <div class="trip-history-list" id="tripHistoryList"></div>
-      </section>
-
-      <!-- Bottom Grid: Animated Haptic Feedback Guide + Manual quick-links -->
-      <div class="bottom-grid">
-        <section class="panel haptic-reference-panel" id="hapticGuidePanel">
-          <div class="section-heading">
-            <span class="info-badge">📳</span>
-            <h3>Haptic Feedback Guide &amp; Live Motor Commands</h3>
-          </div>
-          <div class="haptic-status-bar">
-            <span>Intensity: <b id="hapticGuideIntensity">80%</b> &middot; Pulse: <b id="hapticGuideDuration">300 ms</b></span>
-            <span class="haptic-ack-pill offline" id="hapticAckBadge">ESP32 Offline — Commands Not Executed</span>
-          </div>
-          <div class="haptic-guide-grid" id="hapticGuideGrid">
-            <!-- Populated and animated by app.js -->
-          </div>
-        </section>
-        <section class="panel manual-panel">
-          <div class="section-heading"><span class="book-badge">📖</span><h3>User Manual</h3></div>
-          <div class="manual-links">
-            <button data-manual="How to Wear HaptiGuide"><span>👕</span>How to Wear HaptiGuide<b>&rsaquo;</b></button>
-            <button data-manual="Understanding Vibrations"><span>📳</span>Understanding Vibrations<b>&rsaquo;</b></button>
-            <button data-manual="How to Select Destination"><span>📍</span>How to Select Destination<b>&rsaquo;</b></button>
-            <button data-manual="Safety Guidelines"><span>🛡</span>Safety Guidelines<b>&rsaquo;</b></button>
-            <button data-manual="FAQ"><span>?</span>FAQ<b>&rsaquo;</b></button>
-          </div>
-        </section>
-      </div>
-
-    </div><!-- #page-dashboard -->
-
-
-    <!-- ─────────────────────────────────────────────
-         PAGE: Map & Navigation
-         ───────────────────────────────────────────── -->
-    <div class="page-section" id="page-map">
-      <section class="panel command-row" style="margin-bottom:12px">
-        <label class="destination-picker">
-          <span style="font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.5px;color:#526a88;">Select Destination</span>
-          <select id="destinationSelectMap">
-            <option value="e201">Communication Lab (E201)</option>
-            <option value="e202">VLSI Lab (E202)</option>
-            <option value="e203">Embedded Lab (E203)</option>
-            <option value="male">Restroom (Male)</option>
-            <option value="e204" selected>Electronics Lab (E204)</option>
-            <option value="e205">Faculty Room (E205)</option>
-            <option value="lift">Lift</option>
-            <option value="stairs1">Staircase (ST-1)</option>
-            <option value="stairs2">Staircase (ST-2)</option>
-            <option value="e206">Classroom (E206)</option>
-            <option value="e207">Project Lab (E207)</option>
-            <option value="e208">Seminar Hall (E208)</option>
-            <option value="female">Restroom (Female)</option>
-            <option value="open">Open Area</option>
-          </select>
-        </label>
-        <button class="start-button" id="startNavMap"><span>▶</span>Start Navigation</button>
-        <button class="stop-button"  id="stopNavMap"><span>■</span>Stop</button>
-      </section>
-      <div class="panel" style="margin-bottom:12px">
-        <div class="map-titlebar"><b>Navigation Info</b></div>
-        <div class="nav-info-inner" style="padding:12px 16px">
-          <div class="turn-icon" id="turnIconMap">&uarr;</div>
-          <div class="next-turn">
-            <small>Next Instruction</small>
-            <b id="nextInstructionMap">Go Forward</b>
-            <span id="turnDistanceMap">&mdash;</span>
-          </div>
-          <div class="vertical-rule"></div>
-          <div class="eta-icon">⏱</div>
-          <div class="eta-info">
-            <small>ETA</small>
-            <b id="etaMap">&mdash;</b>
-            <span id="remainingDistanceMap">Distance: &mdash;</span>
-          </div>
-        </div>
-      </div>
-      <div id="mapPageSlot" style="margin-bottom:12px"></div>
-      <p style="font-size:12px;color:var(--text-muted);text-align:center;padding:8px 0 4px">
-        💡 <b>Tip:</b> Click any room on the map to set destination, drag or scroll to pan &amp; zoom, and use <b>Me</b> / <b>Route</b> to jump to your position or the planned path. Obstacles detected by the ESP32 or camera trigger A* rerouting automatically.
-      </p>
-    </div><!-- #page-map -->
-
-
-    <!-- ─────────────────────────────────────────────
-         PAGE: Destination
-         ───────────────────────────────────────────── -->
-    <div class="page-section" id="page-destination">
-      <section class="panel" style="padding:20px 24px;margin-bottom:12px">
-        <h2 style="font-size:20px;font-weight:800;margin-bottom:16px">Select Destination</h2>
-        <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px" id="destinationGrid">
-          <!-- filled by JS -->
-        </div>
-      </section>
-      <div class="panel nav-info" style="padding:16px">
-        <h3>Current Route</h3>
-        <div class="nav-info-inner" style="padding:8px 0">
-          <div class="turn-icon" id="turnIconDest">&uarr;</div>
-          <div class="next-turn">
-            <small>Next Instruction</small>
-            <b id="nextInstructionDest">Go Forward</b>
-            <span id="turnDistanceDest">&mdash;</span>
-          </div>
-          <div class="vertical-rule"></div>
-          <div class="eta-icon">⏱</div>
-          <div class="eta-info">
-            <small>ETA</small>
-            <b id="etaDest">&mdash;</b>
-            <span id="remainingDistanceDest">Distance: &mdash;</span>
-          </div>
-        </div>
-      </div>
-    </div><!-- #page-destination -->
-
-
-    <!-- ─────────────────────────────────────────────
-         PAGE: Live View (ESP32-CAM + Local YOLO AI)
-         ───────────────────────────────────────────── -->
-    <div class="page-section" id="page-liveview">
-
-      <!-- Camera Controls & Stream Metrics Header -->
-      <section class="panel lv-toolbar" style="margin-bottom:12px">
-        <div class="lv-status-group">
-          <span class="haptic-ack-pill offline" id="camConnBadge">ESP32-CAM Offline</span>
-          <span class="lv-metric">FPS: <b id="camFpsText">0.0</b></span>
-          <span class="lv-metric">Resolution: <b id="camResText">—</b></span>
-          <span class="lv-metric">AI Backend: <b id="visionBackendText">—</b></span>
-        </div>
-        <div class="lv-btn-group">
-          <button type="button" class="preview-btn" id="camStartBtn">▶ Start Stream</button>
-          <button type="button" class="preview-btn secondary" id="camStopBtn">■ Stop</button>
-          <button type="button" class="preview-btn secondary" id="camReconnectBtn">↻ Reconnect</button>
-          <button type="button" class="preview-btn secondary" id="camSnapshotBtn">📸 Snapshot</button>
-          <button type="button" class="preview-btn secondary" id="camFullscreenBtn">⛶ Fullscreen</button>
-          <label class="lv-detect-toggle">
-            <span>AI Detection</span>
-            <label class="switch">
-              <input type="checkbox" id="visionDetectToggle" checked>
-              <span></span>
-            </label>
+      <section class="panel map-card">
+        <div class="map-titlebar">
+          <b>Indoor Map &mdash; MCET ECE Block (Sample)</b>
+          <label>Floor
+            <select id="floorSelect"><option>Floor 2</option><option>Floor 1</option><option>Ground Floor</option></select>
           </label>
         </div>
+        <div class="map-stage">
+          <div class="map-legend">
+            <div><i class="legend-dot blue"></i> Your Position</div>
+            <div><i class="legend-pin"></i> Destination</div>
+            <div><i class="line-sample green"></i> Planned Route</div>
+            <div><i class="line-sample red"></i> Blocked Path</div>
+            <div><i class="line-sample blue-line"></i> Alternative Route</div>
+            <div><span class="cross">&times;</span> Obstacle Detected</div>
+          </div>
+
+          <svg id="floorMap" viewBox="0 0 1536 880" role="img" aria-label="Floor plan with planned route">
+            <image href="{{ url_for('static', filename='floorplan.png') }}" x="0" y="0" width="1536" height="1024"/>
+
+            <g id="roomClickTargets" fill="transparent" style="cursor:pointer">
+              <rect data-destination="e201" x="235" y="45" width="295" height="177"/>
+              <rect data-destination="e202" x="545" y="45" width="345" height="177"/>
+              <rect data-destination="e203" x="905" y="45" width="365" height="177"/>
+              <rect data-destination="male" x="1295" y="45" width="180" height="185"/>
+              <rect data-destination="e204" x="1213" y="312" width="262" height="156"/>
+              <rect data-destination="e205" x="60" y="312" width="260" height="158"/>
+              <rect data-destination="lift" x="180" y="488" width="140" height="67"/>
+              <rect data-destination="stairs1" x="60" y="45" width="155" height="175"/>
+              <rect data-destination="stairs2" x="60" y="668" width="155" height="170"/>
+              <rect data-destination="e206" x="235" y="685" width="373" height="153"/>
+              <rect data-destination="e207" x="625" y="685" width="362" height="153"/>
+              <rect data-destination="e208" x="1003" y="685" width="472" height="153"/>
+              <rect data-destination="female" x="1295" y="485" width="180" height="183"/>
+              <rect data-destination="open" x="685" y="373" width="157" height="172"/>
+            </g>
+
+            <path id="blockedRoute" d="" fill="none" stroke="#e43d4c" stroke-width="7" stroke-dasharray="14 10" stroke-linecap="round" stroke-linejoin="round"/>
+            <path id="alternateRoute" d="" fill="none" stroke="#1671f9" stroke-width="7" stroke-dasharray="14 10" stroke-linecap="round" stroke-linejoin="round"/>
+            <path id="plannedRoute" d="" fill="none" stroke="#0f9652" stroke-width="8" stroke-dasharray="16 11" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+
+            <g id="obstacleMark" transform="translate(405 520)" style="display:none" pointer-events="none">
+              <path d="M-16 -16 16 16M16 -16-16 16" stroke="#df243a" stroke-width="9" stroke-linecap="round"/>
+            </g>
+
+            <g transform="translate(420 640)" pointer-events="none">
+              <circle r="24" fill="#1767f4" fill-opacity=".2"/>
+              <circle r="13" fill="#1767f4" stroke="#fff" stroke-width="5"/>
+            </g>
+
+
+            <g id="userMarker" transform="translate(420 640)" pointer-events="none">
+              <circle r="25" fill="#1767f4" fill-opacity=".18"/>
+              <circle r="13" fill="#1767f4" stroke="#fff" stroke-width="5"/>
+              <path d="M0 -28 L-7 -16 L7 -16 Z" fill="#1767f4" stroke="#fff" stroke-width="1.5"/>
+            </g>
+
+            <g id="destinationMarker" transform="translate(0 0)" style="display:none" pointer-events="none">
+              <path d="M0 0C-5-12-19-24-19-37a19 19 0 1 1 38 0C19-24 5-12 0 0Z" fill="#e5243f" stroke="#fff" stroke-width="4"/>
+              <circle cy="-37" r="7" fill="#fff"/>
+            </g>
+          </svg>
+
+          <div class="map-zoom">
+            <button id="zoomIn" aria-label="Zoom in">+</button>
+            <button id="zoomOut" aria-label="Zoom out">&minus;</button>
+          </div>
+        </div>
+        <div class="map-footer">
+          <span id="mapStatus"></span>
+          <span>Shortest-path demo route &middot; no live indoor tracking</span>
+        </div>
       </section>
 
-      <!-- Main Vision Grid: Video + Detections -->
-      <div class="lv-main-grid">
-        <section class="panel lv-video-panel" id="lvVideoContainer">
-          <div class="dark-panel-heading">
-            <span>📷</span> ESP32-CAM Live Feed
-            <span class="lv-inference-pill" id="visionInferencePill">Inference: Idle</span>
-          </div>
-          <div class="lv-stage" id="lvStage">
-            <img id="liveStreamImg" alt="ESP32-CAM Live Stream" style="display:none">
-            <svg id="visionBboxOverlay" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"></svg>
-            <div class="lv-offline-overlay" id="lvOfflineOverlay">
-              <div class="lv-offline-icon">📷</div>
-              <b id="lvOfflineTitle">ESP32-CAM Offline</b>
-              <small id="lvOfflineSub">Configure your ESP32-CAM stream URL below and click Start Stream.</small>
+      <div class="right-column">
+
+        <section class="panel nav-info">
+          <h3>Navigation Info</h3>
+          <div class="nav-info-inner">
+            <div class="turn-icon" id="turnIcon">&uarr;</div>
+            <div class="next-turn">
+              <small>Next Instruction</small>
+              <b id="nextInstruction">Go Forward</b>
+              <span id="turnDistance">&mdash;</span>
+            </div>
+            <div class="vertical-rule"></div>
+            <div class="eta-icon">&#9201;</div>
+            <div class="eta-info">
+              <small>ETA</small>
+              <b id="eta">&mdash;</b>
+              <span id="remainingDistance">Distance Remaining: &mdash;</span>
             </div>
           </div>
         </section>
 
-        <!-- Right Sidebar: Live Detections + Sensor Fusion -->
-        <div class="lv-side-col">
-          <section class="panel" style="padding:14px">
-            <div style="font-size:14px;font-weight:700;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center">
-              <span>🧠 Live Detections</span>
-              <span class="setting-val-badge" id="visionCountBadge">0</span>
+        <section class="panel camera-panel">
+          <div class="dark-panel-heading"><span>&#128247;</span> Live Camera View <span class="demo-tag">DEMO</span></div>
+          <div class="camera-content">
+            <div class="camera-scene">
+              <div class="hall ceiling"></div>
+              <div class="hall-floor"></div>
+              <div class="hall-left"></div>
+              <div class="hall-right"></div>
+              <div class="hall-door door-one"></div>
+              <div class="hall-door door-two"></div>
+              <div class="plant"><i></i><b></b></div>
+              <div class="detect-box"><span>Plant</span></div>
             </div>
-            <div class="lv-detection-list" id="visionDetectionList">
-              <div class="trip-empty" style="padding:16px">No active detections.</div>
+            <div class="detected-list">
+              <b>Detected Objects</b>
+              <div><span class="object-icon person-icon">&#9888;</span><span><span>Obstacle (ESP32)</span><small>Not Detected</small></span></div>
+              <div><span class="object-icon plant-icon">&#127807;</span><span><span>Plant</span><small>(demo)</small></span></div>
+              <div><span class="object-icon door-icon">&#128682;</span><span><span>Door</span><small>(demo)</small></span></div>
+              <div><span class="object-icon stairs-icon">&#129489;</span><span><span>Person</span><small>(demo)</small></span></div>
             </div>
-          </section>
-
-          <section class="panel" style="padding:14px">
-            <div style="font-size:14px;font-weight:700;margin-bottom:10px">📡 Sensor Fusion &amp; Obstacle Info</div>
-            <div class="device-info-row"><span>Front Distance (ESP32)</span><span id="fusionFrontDist">—</span></div>
-            <div class="device-info-row"><span>Left Distance (ESP32)</span><span id="fusionLeftDist">—</span></div>
-            <div class="device-info-row"><span>Right Distance (ESP32)</span><span id="fusionRightDist">—</span></div>
-            <div class="device-info-row"><span>Detected Object</span><span id="fusionObject">—</span></div>
-            <div class="device-info-row"><span>Obstacle Direction</span><span id="fusionDirection">—</span></div>
-            <div class="device-info-row"><span>Confidence</span><span id="fusionConfidence">—</span></div>
-            <div class="device-info-row"><span>Sensor Status</span><span id="fusionSensorStatus">Offline</span></div>
-          </section>
-        </div>
-      </div>
-
-      <!-- Bottom Grid: Camera Settings + Detection History + Snapshot Preview -->
-      <div class="lv-bottom-grid">
-        <section class="panel" style="padding:16px">
-          <div style="font-size:14px;font-weight:700;margin-bottom:12px">⚙ Camera &amp; AI Configuration</div>
-          <div style="display:flex;flex-direction:column;gap:10px">
-            <label style="font-size:12px;font-weight:600;color:var(--text-muted)">
-              ESP32-CAM Stream URL (e.g. http://192.168.1.90:81/stream)
-              <input type="url" id="camUrlInput" class="lv-input" placeholder="http://192.168.x.x:81/stream" autocomplete="off">
-            </label>
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
-              <label style="font-size:12px;font-weight:600;color:var(--text-muted)">
-                Username (optional)
-                <input type="text" id="camUserInput" class="lv-input" placeholder="Optional" autocomplete="off">
-              </label>
-              <label style="font-size:12px;font-weight:600;color:var(--text-muted)">
-                Password (optional)
-                <input type="password" id="camPassInput" class="lv-input" placeholder="Stored server-side only" autocomplete="new-password">
-              </label>
-            </div>
-            <div class="setting-row">
-              <div><span class="setting-label">Confidence Threshold</span></div>
-              <div style="display:flex;align-items:center;gap:8px">
-                <input type="range" class="setting-range" id="visionConfSlider" min="15" max="95" value="45">
-                <span class="setting-val-badge" id="valVisionConf">45%</span>
-              </div>
-            </div>
-            <div class="setting-row">
-              <div><span class="setting-label">Process Every N Frames</span></div>
-              <select class="setting-select" id="visionSkipSelect">
-                <option value="1">Every frame (1)</option>
-                <option value="2">Every 2 frames</option>
-                <option value="4" selected>Every 4 frames</option>
-                <option value="8">Every 8 frames</option>
-              </select>
-            </div>
-            <button type="button" class="preview-btn" id="saveCameraConfigBtn" style="align-self:flex-start">Save Camera &amp; AI Config</button>
           </div>
         </section>
 
-        <section class="panel" style="padding:16px">
-          <div style="font-size:14px;font-weight:700;margin-bottom:10px">🕒 Detection History</div>
-          <div class="lv-history-list" id="visionHistoryList">
-            <div class="trip-empty" style="padding:16px">No detections recorded yet.</div>
+        <section class="panel device-panel">
+          <div class="dark-panel-heading"><span>&#128225;</span> ESP32 Device Status
+            <button class="connected-pill" id="deviceToggle" style="margin-left:auto;background:#c72c3d">Disconnected</button>
           </div>
-          <div id="snapshotPreviewBox" style="margin-top:10px;display:none">
-            <small style="color:var(--text-muted);font-weight:600">Last Snapshot:</small>
-            <img id="snapshotPreviewImg" alt="Last captured snapshot" style="width:100%;max-height:140px;object-fit:cover;border-radius:8px;margin-top:6px;border:1px solid var(--card-border)">
+          <div class="device-content">
+            <div class="device-stat">
+              <span class="stat-icon green-icon">&#128267;</span>
+              <div><small>Battery</small><b id="batteryText">Unknown</b>
+                <div class="battery-bar"><i id="batteryFill" style="width:0%"></i></div></div>
+            </div>
+            <div class="device-stat gps-stat">
+              <span class="stat-icon teal-icon">&#128205;</span>
+              <div><small>GPS</small><b>Demo</b><small>Not connected</small></div>
+            </div>
+            <div class="device-stat haptiguide-stat">
+              <span class="stat-icon green-icon">&#128251;</span>
+              <div><small>HaptiGuide</small>
+                <b id="haptiguideText">ON <label class="switch"><input type="checkbox" id="hapticToggle" checked><span></span></label></b>
+                <small>LED Status</small>
+                <div class="led-line"><i id="ledDot" style="background:#e23b4b"></i><b id="ledText">Red (Disconnected)</b></div>
+              </div>
+            </div>
           </div>
         </section>
+
       </div>
+    </div>
 
-    </div><!-- #page-liveview -->
+    <section class="panel trip-history-panel">
+      <div class="section-heading">
+        <span class="book-badge">&#128337;</span><h3>Trip History</h3>
+        <button class="clear-history-btn" id="clearTripHistory" type="button">Clear</button>
+      </div>
+      <div class="trip-history-list" id="tripHistoryList"></div>
+    </section>
 
-
-    <!-- ─────────────────────────────────────────────
-         PAGE: Device Status
-         ───────────────────────────────────────────── -->
-    <div class="page-section" id="page-device">
-      <section class="panel device-panel" style="margin-bottom:12px">
-        <div class="dark-panel-heading">
-          <span>📱</span> ESP32 Device Status
-          <button class="connected-pill disconnected" id="deviceToggleDevice">Disconnected</button>
-        </div>
-        <div class="device-content" style="grid-template-columns:1fr 1fr;padding:20px 16px;gap:16px">
-          <div class="device-stat">
-            <span class="stat-icon green-icon">🔋</span>
-            <div>
-              <small>Battery Level</small>
-              <b id="batteryTextDevice">Unknown</b>
-              <div class="battery-bar"><i id="batteryFillDevice" style="width:0%"></i></div>
-              <span class="battery-condition" id="batteryConditionDevice">Awaiting telemetry</span>
-            </div>
-          </div>
-          <div class="device-stat haptiguide-stat">
-            <span class="stat-icon teal-icon">📻</span>
-            <div>
-              <small>HaptiGuide</small>
-              <b id="haptiguideTextDevice">ON&nbsp;<label class="switch"><input type="checkbox" id="hapticToggleDevice" checked><span></span></label></b>
-              <small style="margin-top:7px;display:block">LED Status</small>
-              <div class="led-line"><i id="ledDotDevice" style="background:#e23b4b"></i><b id="ledTextDevice">Red (Disconnected)</b></div>
-            </div>
-          </div>
+    <div class="bottom-grid">
+      <section class="panel haptic-reference-panel">
+        <img src="{{ url_for('static', filename='haptic_reference.png') }}" alt="Haptic feedback guide and special alerts">
+      </section>
+      <section class="panel manual-panel">
+        <div class="section-heading"><span class="book-badge">&#128214;</span><h3>User Manual</h3></div>
+        <div class="manual-links">
+          <button data-manual="How to Wear HaptiGuide"><span>&#128085;</span>How to Wear HaptiGuide<b>&rsaquo;</b></button>
+          <button data-manual="Understanding Vibrations"><span>&#128243;</span>Understanding Vibrations<b>&rsaquo;</b></button>
+          <button data-manual="How to Select Destination"><span>&#128205;</span>How to Select Destination<b>&rsaquo;</b></button>
+          <button data-manual="Safety Guidelines"><span>&#128737;</span>Safety Guidelines<b>&rsaquo;</b></button>
+          <button data-manual="FAQ"><span>?</span>FAQ<b>&rsaquo;</b></button>
         </div>
       </section>
-      <div class="panel" style="padding:16px 20px;margin-bottom:12px">
-        <div style="font-size:15px;font-weight:700;margin-bottom:14px;color:var(--text)">📡 Connection Details</div>
-        <div class="device-info-row"><span>Device</span><span>ESP32-S3 / ESP32</span></div>
-        <div class="device-info-row"><span>Protocol</span><span>HTTP REST (Flask)</span></div>
-        <div class="device-info-row"><span>Telemetry Interval</span><span>1.5 s</span></div>
-        <div class="device-info-row"><span>Online Window</span><span>5 s</span></div>
-        <div class="device-info-row"><span>IP Address</span><span id="wifiIpDevice">—</span></div>
-        <div class="device-info-row"><span>Last Seen</span><span id="lastSeenDevice">Never</span></div>
-        <div class="device-info-row"><span>Backend Status</span><span id="backendStatusDevice">Checking…</span></div>
-        <div class="device-info-row"><span>Mobile LAN URL</span><span id="mobileLanUrl">—</span></div>
-      </div>
-    </div><!-- #page-device -->
+    </div>
 
-
-    <!-- ─────────────────────────────────────────────
-         PAGE: Trip History
-         ───────────────────────────────────────────── -->
-    <div class="page-section" id="page-trips">
-      <section class="panel trip-history-panel" style="margin:0">
-        <div class="section-heading">
-          <span class="book-badge">🕑</span>
-          <h3>Trip History</h3>
-          <button class="clear-history-btn" id="clearTripHistoryPage" type="button">Clear All</button>
-        </div>
-        <div class="trip-history-list" id="tripHistoryListPage" style="max-height:none"></div>
-      </section>
-    </div><!-- #page-trips -->
-
-
-    <!-- ─────────────────────────────────────────────
-         PAGE: User Manual
-         ───────────────────────────────────────────── -->
-    <div class="page-section" id="page-manual">
-
-      <div class="manual-page-header">
-        <span class="book-badge" style="width:38px;height:38px;font-size:22px">📖</span>
-        <div>
-          <h2>User Manual</h2>
-          <p style="font-size:12px;color:#526a88;margin-top:3px">Step-by-step guide for HaptiGuide AI</p>
-        </div>
-        <div class="manual-search-wrap">
-          <input type="search" id="manualSearch" class="manual-search" placeholder="Search topics…" autocomplete="off">
-          <span class="manual-search-icon">🔍</span>
-        </div>
-      </div>
-
-      <div class="manual-progress-bar">
-        <div class="manual-progress-fill" id="manualProgressFill" style="width:0%"></div>
-      </div>
-
-      <div class="manual-accordion" id="manualAccordion">
-
-        <div class="accordion-item" data-topic="wear">
-          <button class="accordion-trigger" aria-expanded="false">
-            <div class="accordion-icon-wrap">👕</div>
-            <span class="accordion-title">How to Wear HaptiGuide</span>
-            <span class="accordion-chevron">▾</span>
-          </button>
-          <div class="accordion-body">
-            <div class="accordion-inner">
-              <div class="accordion-content">
-                <p>Wearing HaptiGuide correctly ensures accurate vibration cues reach the right body positions.</p>
-                <ol>
-                  <li>Lay the vest flat and locate the four motor labels: <strong>M1</strong> (left shoulder), <strong>M2</strong> (rear neck/upper back), <strong>M3</strong> (right shoulder), <strong>M4</strong> (lower back).</li>
-                  <li>Slip the vest over your shoulders like a standard gilet. Ensure the ECE module pocket sits at the lower-back centre.</li>
-                  <li>Adjust the side straps so the vest fits snugly — motors should contact the skin or clothing firmly, not loosely.</li>
-                  <li>Connect the ESP32 power cable if battery power is not built-in, then press the power button on the module.</li>
-                  <li>Confirm the LED on the ESP32 turns green within 10 seconds, indicating a successful Wi-Fi connection.</li>
-                  <li>Open the HaptiGuide dashboard and verify "Device Connected" appears in the status bar.</li>
-                </ol>
-                <p><strong>Tip:</strong> Always wear over a close-fitting shirt for the best haptic contact. Loose jackets reduce motor feedback clarity.</p>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div class="accordion-item" data-topic="vibrations">
-          <button class="accordion-trigger" aria-expanded="false">
-            <div class="accordion-icon-wrap">📳</div>
-            <span class="accordion-title">Understanding Vibration Patterns</span>
-            <span class="accordion-chevron">▾</span>
-          </button>
-          <div class="accordion-body">
-            <div class="accordion-inner">
-              <div class="accordion-content">
-                <p>Each haptic motor produces a distinct vibration cue that communicates a navigation command.</p>
-                <ul>
-                  <li><strong>M1 (Left shoulder) — single pulse:</strong> Turn left at the next junction.</li>
-                  <li><strong>M2 (Upper back) — single pulse:</strong> Continue straight / go forward.</li>
-                  <li><strong>M3 (Right shoulder) — single pulse:</strong> Turn right at the next junction.</li>
-                  <li><strong>M4 (Lower back) — single pulse:</strong> Rear-side alert or caution behind.</li>
-                  <li><strong>M1 + M3 simultaneously:</strong> Obstacle detected ahead — slow down or stop.</li>
-                  <li><strong>M2 + M4 simultaneously:</strong> Stairs or elevation change detected.</li>
-                  <li><strong>All four motors:</strong> Path completely blocked — emergency stop recommended.</li>
-                </ul>
-                <p>Pulses are approximately 300 ms in duration. Alert patterns repeat three times. Navigation cues fire once per turn instruction.</p>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div class="accordion-item" data-topic="leftturn">
-          <button class="accordion-trigger" aria-expanded="false">
-            <div class="accordion-icon-wrap">↰</div>
-            <span class="accordion-title">Left Turn Instructions</span>
-            <span class="accordion-chevron">▾</span>
-          </button>
-          <div class="accordion-body">
-            <div class="accordion-inner">
-              <div class="accordion-content">
-                <p>When a left turn is required, the system activates <strong>M1 (left shoulder motor)</strong> before the turn point.</p>
-                <ol>
-                  <li>M1 fires once approximately 2–5 m before the junction, giving advance warning.</li>
-                  <li>As you reach the turn, M1 fires again as a confirmation cue.</li>
-                  <li>After turning, M2 activates to confirm you are now heading in the correct direction.</li>
-                </ol>
-                <p><strong>What to do:</strong> When you feel M1, begin slowing and prepare to turn left. Complete the turn at the junction, then proceed when M2 confirms forward.</p>
-                <p><strong>If the cue repeats:</strong> You may have missed the turn. The system will recalculate and issue a new instruction within 3 seconds.</p>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div class="accordion-item" data-topic="rightturn">
-          <button class="accordion-trigger" aria-expanded="false">
-            <div class="accordion-icon-wrap">↱</div>
-            <span class="accordion-title">Right Turn Instructions</span>
-            <span class="accordion-chevron">▾</span>
-          </button>
-          <div class="accordion-body">
-            <div class="accordion-inner">
-              <div class="accordion-content">
-                <p>When a right turn is required, the system activates <strong>M3 (right shoulder motor)</strong>.</p>
-                <ol>
-                  <li>M3 fires once 2–5 m before the turn, giving advance warning.</li>
-                  <li>M3 fires again as you reach the junction as a confirmation cue.</li>
-                  <li>M2 activates after the turn to confirm forward navigation.</li>
-                </ol>
-                <p><strong>What to do:</strong> When you feel M3, begin slowing and prepare to turn right. Complete the turn, then follow M2 forward.</p>
-                <p><strong>Navigation tip:</strong> The dashboard simultaneously shows the arrow indicator and remaining distance, so a companion or carer can follow along.</p>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div class="accordion-item" data-topic="forward">
-          <button class="accordion-trigger" aria-expanded="false">
-            <div class="accordion-icon-wrap">↑</div>
-            <span class="accordion-title">Forward Navigation</span>
-            <span class="accordion-chevron">▾</span>
-          </button>
-          <div class="accordion-body">
-            <div class="accordion-inner">
-              <div class="accordion-content">
-                <p>During straight-ahead navigation, <strong>M2 (upper back motor)</strong> provides periodic forward cues.</p>
-                <ul>
-                  <li>A short M2 pulse every 5–8 seconds confirms you are on the correct path.</li>
-                  <li>No vibration for more than 15 seconds may indicate the route has ended or the device has lost connection.</li>
-                </ul>
-                <p><strong>Destination reached:</strong> All four motors fire in a slow rolling pattern (M1 → M2 → M3 → M4 → repeat × 3) to signal arrival.</p>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div class="accordion-item" data-topic="obstacle">
-          <button class="accordion-trigger" aria-expanded="false">
-            <div class="accordion-icon-wrap">⚠</div>
-            <span class="accordion-title">Obstacle Detection</span>
-            <span class="accordion-chevron">▾</span>
-          </button>
-          <div class="accordion-body">
-            <div class="accordion-inner">
-              <div class="accordion-content">
-                <p>The ultrasonic sensor on the ESP32 detects obstacles within approximately <strong>30 cm</strong> ahead.</p>
-                <ol>
-                  <li>M1 and M3 fire simultaneously three times in rapid succession.</li>
-                  <li>The dashboard displays "Obstacle Detected" in the status bar.</li>
-                  <li>Navigation is paused until the obstacle clears.</li>
-                  <li>Once the path is clear, navigation resumes automatically and M2 fires to confirm.</li>
-                </ol>
-                <p><strong>Important:</strong> The sensor only detects objects directly in front. Side and rear obstacles are not detected in this prototype. Always use a white cane or companion support as a primary safety aid.</p>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div class="accordion-item" data-topic="emergency">
-          <button class="accordion-trigger" aria-expanded="false">
-            <div class="accordion-icon-wrap">🛑</div>
-            <span class="accordion-title">Emergency Stop</span>
-            <span class="accordion-chevron">▾</span>
-          </button>
-          <div class="accordion-body">
-            <div class="accordion-inner">
-              <div class="accordion-content">
-                <p>To immediately stop navigation at any time:</p>
-                <ol>
-                  <li>Press the <strong>Stop</strong> button in the dashboard command bar.</li>
-                  <li>Navigation halts instantly. All motor outputs stop within 500 ms.</li>
-                  <li>The route remains displayed on the map so you can resume later.</li>
-                </ol>
-                <p><strong>Emergency pattern:</strong> When all four motors fire simultaneously and rapidly, the system has detected a fully blocked path. Stop immediately, orient yourself, and wait for assistance.</p>
-                <p><strong>Hardware emergency:</strong> The ESP32 power button (held 3 seconds) also terminates all haptic output immediately if the app cannot be reached.</p>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div class="accordion-item" data-topic="charging">
-          <button class="accordion-trigger" aria-expanded="false">
-            <div class="accordion-icon-wrap">🔋</div>
-            <span class="accordion-title">Battery Charging</span>
-            <span class="accordion-chevron">▾</span>
-          </button>
-          <div class="accordion-body">
-            <div class="accordion-inner">
-              <div class="accordion-content">
-                <p>The HaptiGuide module uses a USB-C rechargeable LiPo battery.</p>
-                <ul>
-                  <li><strong>Charge time:</strong> Approximately 2 hours from empty to full.</li>
-                  <li><strong>Runtime:</strong> 4–6 hours of active navigation at typical vibration intensity.</li>
-                  <li><strong>Low battery warning:</strong> M4 fires twice every 5 minutes when battery drops below 20%.</li>
-                  <li><strong>Critical battery:</strong> All four motors fire twice slowly when below 5%. Charge immediately.</li>
-                </ul>
-                <ol>
-                  <li>Connect the USB-C cable to the ESP32 module port.</li>
-                  <li>The charging LED turns amber. It turns green when fully charged.</li>
-                  <li>Do not use the device while charging — this reduces GPS/Wi-Fi interference.</li>
-                </ol>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div class="accordion-item" data-topic="esp32">
-          <button class="accordion-trigger" aria-expanded="false">
-            <div class="accordion-icon-wrap">📡</div>
-            <span class="accordion-title">ESP32 Connection</span>
-            <span class="accordion-chevron">▾</span>
-          </button>
-          <div class="accordion-body">
-            <div class="accordion-inner">
-              <div class="accordion-content">
-                <p>The ESP32 connects to the HaptiGuide dashboard over Wi-Fi using HTTP REST.</p>
-                <ol>
-                  <li>Flash the ESP32 with the provided <code>haptiguide_esp32_telemetry.ino</code> sketch.</li>
-                  <li>Edit <code>WIFI_SSID</code>, <code>WIFI_PASS</code>, and <code>SERVER_URL</code> to match your network and Render/local server address.</li>
-                  <li>Power on the ESP32. It will connect to Wi-Fi and begin POSTing telemetry to <code>/api/telemetry</code> every 2 seconds.</li>
-                  <li>The dashboard header will show "Device Connected" within 5 seconds.</li>
-                </ol>
-                <p><strong>Troubleshooting:</strong> If the device shows "Offline", check that both the ESP32 and the device running the dashboard are on the same network, or that the SERVER_URL points to your Render deployment URL correctly.</p>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div class="accordion-item" data-topic="troubleshoot">
-          <button class="accordion-trigger" aria-expanded="false">
-            <div class="accordion-icon-wrap">🔧</div>
-            <span class="accordion-title">Troubleshooting</span>
-            <span class="accordion-chevron">▾</span>
-          </button>
-          <div class="accordion-body">
-            <div class="accordion-inner">
-              <div class="accordion-content">
-                <ul>
-                  <li><strong>Device always shows Offline:</strong> Verify the ESP32 is powered on and the SERVER_URL in the firmware matches your Flask server address. Check router firewall rules.</li>
-                  <li><strong>Battery shows Unknown:</strong> The ESP32 is not connected or the battery ADC circuit is not reporting. Check wiring and firmware.</li>
-                  <li><strong>No haptic feedback:</strong> Confirm HaptiGuide is toggled ON in the dashboard. Check motor wiring on the PCB.</li>
-                  <li><strong>Route not drawing on map:</strong> Select a destination from the dropdown or click a room on the map. If still blank, the route may pass through a blocked corridor — try a different destination.</li>
-                  <li><strong>Dashboard not loading:</strong> Confirm Flask is running (<code>python app.py</code> locally or the Render service is live). Check <code>/healthz</code> endpoint.</li>
-                  <li><strong>Obstacle detected when nothing is there:</strong> The ultrasonic sensor may be triggering on the floor at close range. Adjust mounting angle or distance threshold in firmware.</li>
-                </ul>
-              </div>
-            </div>
-          </div>
-        </div>
-
-      </div><!-- .manual-accordion -->
-
-      <div class="manual-nav-row">
-        <button class="manual-nav-btn" id="manualPrev" disabled>&#8592; Previous</button>
-        <span class="manual-topic-counter" id="manualCounter">Topic 1 of 10</span>
-        <button class="manual-nav-btn" id="manualNext">Next &#8594;</button>
-      </div>
-
-    </div><!-- #page-manual -->
-
-
-    <!-- ─────────────────────────────────────────────
-         PAGE: Settings
-         ───────────────────────────────────────────── -->
-    <div class="page-section" id="page-settings">
-
-      <div class="settings-page-header">
-        <h2>Settings</h2>
-        <p>Customize HaptiGuide AI appearance, animations, and device behaviour.</p>
-      </div>
-
-      <div class="settings-grid">
-
-        <!-- Appearance -->
-        <div class="settings-card">
-          <div class="settings-card-header">
-            <div class="settings-card-icon">🎨</div>
-            <span class="settings-card-title">Appearance</span>
-          </div>
-          <div class="settings-card-body">
-            <div class="setting-row">
-              <div>
-                <span class="setting-label">Theme</span>
-                <span class="setting-sub">Dashboard colour scheme</span>
-              </div>
-              <select class="setting-select" id="settingTheme">
-                <option value="glass">Glass (default)</option>
-                <option value="light">Light</option>
-                <option value="dark">Dark Navy</option>
-              </select>
-            </div>
-            <div class="setting-divider"></div>
-            <div class="setting-row">
-              <div>
-                <span class="setting-label">Glass Intensity</span>
-                <span class="setting-sub">Backdrop blur strength</span>
-              </div>
-              <div style="display:flex;align-items:center;gap:8px">
-                <input type="range" class="setting-range" id="settingGlass" min="0" max="100" value="75">
-                <span class="setting-val-badge" id="valGlass">75%</span>
-              </div>
-            </div>
-            <div class="setting-divider"></div>
-            <div class="setting-row">
-              <div>
-                <span class="setting-label">Card Opacity</span>
-                <span class="setting-sub">Card background opacity</span>
-              </div>
-              <div style="display:flex;align-items:center;gap:8px">
-                <input type="range" class="setting-range" id="settingOpacity" min="40" max="100" value="72">
-                <span class="setting-val-badge" id="valOpacity">72%</span>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <!-- Animations -->
-        <div class="settings-card">
-          <div class="settings-card-header">
-            <div class="settings-card-icon">✨</div>
-            <span class="settings-card-title">Animations</span>
-          </div>
-          <div class="settings-card-body">
-            <div class="setting-row">
-              <div>
-                <span class="setting-label">Enable Animations</span>
-                <span class="setting-sub">Page and card transitions</span>
-              </div>
-              <label class="switch">
-                <input type="checkbox" id="settingAnimations" checked>
-                <span></span>
-              </label>
-            </div>
-            <div class="setting-divider"></div>
-            <div class="setting-row">
-              <div>
-                <span class="setting-label">Reduced Motion</span>
-                <span class="setting-sub">Respect system preference</span>
-              </div>
-              <label class="switch">
-                <input type="checkbox" id="settingReducedMotion">
-                <span></span>
-              </label>
-            </div>
-            <div class="setting-divider"></div>
-            <div class="setting-row">
-              <div>
-                <span class="setting-label">Transition Speed</span>
-                <span class="setting-sub">Fast / Normal / Slow</span>
-              </div>
-              <select class="setting-select" id="settingTransitionSpeed">
-                <option value="fast">Fast</option>
-                <option value="normal" selected>Normal</option>
-                <option value="slow">Slow</option>
-              </select>
-            </div>
-          </div>
-        </div>
-
-        <!-- Device Settings -->
-        <div class="settings-card">
-          <div class="settings-card-header">
-            <div class="settings-card-icon">📡</div>
-            <span class="settings-card-title">Device Settings</span>
-          </div>
-          <div class="settings-card-body">
-            <div class="device-info-row"><span>Device Model</span><span>ESP32-S3</span></div>
-            <div class="device-info-row"><span>Firmware</span><span>HaptiGuide v1.0</span></div>
-            <div class="device-info-row"><span>IP Address</span><span id="settingIpDisplay">—</span></div>
-            <div class="setting-divider" style="margin:6px 0"></div>
-            <div class="setting-row">
-              <div>
-                <span class="setting-label">Poll Interval</span>
-                <span class="setting-sub">Telemetry refresh rate</span>
-              </div>
-              <select class="setting-select" id="settingPollInterval">
-                <option value="1000">1 s</option>
-                <option value="1500" selected>1.5 s</option>
-                <option value="3000">3 s</option>
-                <option value="5000">5 s</option>
-              </select>
-            </div>
-            <div class="setting-divider"></div>
-            <div class="setting-row">
-              <div>
-                <span class="setting-label">Connection Timeout</span>
-                <span class="setting-sub">Offline threshold</span>
-              </div>
-              <select class="setting-select" id="settingTimeout">
-                <option value="3000">3 s</option>
-                <option value="5000" selected>5 s</option>
-                <option value="10000">10 s</option>
-              </select>
-            </div>
-          </div>
-        </div>
-
-        <!-- Haptic Settings -->
-        <div class="settings-card">
-          <div class="settings-card-header">
-            <div class="settings-card-icon">📳</div>
-            <span class="settings-card-title">Haptic Settings</span>
-          </div>
-          <div class="settings-card-body">
-            <div class="setting-row">
-              <div>
-                <span class="setting-label">Vibration Intensity</span>
-                <span class="setting-sub">Motor strength (0–100)</span>
-              </div>
-              <div style="display:flex;align-items:center;gap:8px">
-                <input type="range" class="setting-range" id="settingIntensity" min="0" max="100" value="80">
-                <span class="setting-val-badge" id="valIntensity">80%</span>
-              </div>
-            </div>
-            <div class="setting-divider"></div>
-            <div class="setting-row">
-              <div>
-                <span class="setting-label">ESP32 Sync Status</span>
-                <span class="setting-sub">Applied hardware configuration</span>
-              </div>
-              <span class="haptic-ack-pill offline" id="hapticSyncStatus">ESP32 Offline</span>
-            </div>
-            <div class="setting-divider"></div>
-            <div class="setting-row">
-              <div>
-                <span class="setting-label">Pulse Duration</span>
-                <span class="setting-sub">Milliseconds per pulse</span>
-              </div>
-              <select class="setting-select" id="settingPulseDuration">
-                <option value="200">200 ms</option>
-                <option value="300" selected>300 ms</option>
-                <option value="500">500 ms</option>
-              </select>
-            </div>
-            <div class="setting-divider"></div>
-            <div class="setting-row">
-              <div>
-                <span class="setting-label">Turn Preview Distance</span>
-                <span class="setting-sub">Advance warning before turns</span>
-              </div>
-              <select class="setting-select" id="settingTurnPreview">
-                <option value="2">2 m</option>
-                <option value="5" selected>5 m</option>
-                <option value="10">10 m</option>
-              </select>
-            </div>
-          </div>
-        </div>
-
-        <!-- Alerts -->
-        <div class="settings-card">
-          <div class="settings-card-header">
-            <div class="settings-card-icon">🔔</div>
-            <span class="settings-card-title">Alert Settings</span>
-          </div>
-          <div class="settings-card-body">
-            <div class="setting-row">
-              <div>
-                <span class="setting-label">Obstacle Alerts</span>
-                <span class="setting-sub">Haptic + dashboard notification</span>
-              </div>
-              <label class="switch"><input type="checkbox" id="settingObstacleAlert" checked><span></span></label>
-            </div>
-            <div class="setting-divider"></div>
-            <div class="setting-row">
-              <div>
-                <span class="setting-label">Device Disconnect Alert</span>
-                <span class="setting-sub">Notify when ESP32 goes offline</span>
-              </div>
-              <label class="switch"><input type="checkbox" id="settingDisconnectAlert" checked><span></span></label>
-            </div>
-            <div class="setting-divider"></div>
-            <div class="setting-row">
-              <div>
-                <span class="setting-label">Battery Low Alert</span>
-                <span class="setting-sub">Warn when battery &lt; 20%</span>
-              </div>
-              <label class="switch"><input type="checkbox" id="settingBatteryAlert" checked><span></span></label>
-            </div>
-            <div class="setting-divider"></div>
-            <div class="setting-row">
-              <div>
-                <span class="setting-label">Battery Warning Level</span>
-                <span class="setting-sub">Alert threshold (%)</span>
-              </div>
-              <select class="setting-select" id="settingBatteryThreshold">
-                <option value="10">10%</option>
-                <option value="20" selected>20%</option>
-                <option value="30">30%</option>
-              </select>
-            </div>
-          </div>
-        </div>
-
-        <!-- General -->
-        <div class="settings-card">
-          <div class="settings-card-header">
-            <div class="settings-card-icon">⚙</div>
-            <span class="settings-card-title">General</span>
-          </div>
-          <div class="settings-card-body">
-            <div class="setting-row">
-              <div>
-                <span class="setting-label">Date Format</span>
-                <span class="setting-sub">Header date display</span>
-              </div>
-              <select class="setting-select" id="settingDateFormat">
-                <option value="short">Short (Sat, 28 Nov)</option>
-                <option value="long">Long (Saturday, 28 November 2026)</option>
-              </select>
-            </div>
-            <div class="setting-divider"></div>
-            <div class="setting-row">
-              <div>
-                <span class="setting-label">Clock Format</span>
-              </div>
-              <select class="setting-select" id="settingClockFormat">
-                <option value="12">12-hour</option>
-                <option value="24">24-hour</option>
-              </select>
-            </div>
-            <div class="setting-divider"></div>
-            <div class="setting-row">
-              <span class="setting-label">Save Settings</span>
-              <div style="display:flex;align-items:center;gap:10px">
-                <span class="settings-saved-indicator" id="settingsSavedBadge">✓ Saved</span>
-                <button class="setting-btn" id="saveSettingsBtn">Save</button>
-              </div>
-            </div>
-            <div class="setting-divider"></div>
-            <div class="setting-row">
-              <span class="setting-label">Reset to Defaults</span>
-              <button class="setting-btn danger" id="resetSettingsBtn">Reset</button>
-            </div>
-            <div class="setting-divider"></div>
-            <div class="setting-row" style="flex-direction:column;align-items:stretch;gap:6px">
-              <div>
-                <span class="setting-label">Backend Server URL (Mobile / LAN)</span>
-                <span class="setting-sub">Use Ubuntu LAN IP (e.g. http://10.153.149.232:5000), never localhost on phone</span>
-              </div>
-              <div style="display:flex;gap:8px">
-                <input type="url" id="settingBackendUrl" class="lv-input" style="margin-top:0;flex:1" placeholder="Auto (current origin)">
-                <button type="button" class="setting-btn" id="applyBackendUrlBtn">Apply</button>
-              </div>
-            </div>
-            <div class="setting-divider"></div>
-            <div class="setting-row">
-              <div>
-                <span class="setting-label">App Mode (PWA)</span>
-                <span class="setting-sub" id="pwaStatusText">Browser Mode</span>
-              </div>
-              <button type="button" class="setting-btn" id="settingsInstallBtn" hidden>Install</button>
-            </div>
-          </div>
-        </div>
-
-      </div><!-- .settings-grid -->
-    </div><!-- #page-settings -->
-
+    <footer>HaptiGuide prototype &middot; MCET ECE &middot; Not a certified mobility aid</footer>
   </main>
-</div><!-- .app-shell -->
+</div>
 
-<!-- Toast -->
 <div class="toast" id="toast" role="status"></div>
 
-<!-- Manual modal (also used by quick-links from dashboard) -->
 <div class="modal-backdrop" id="manualModal" hidden>
   <div class="modal">
     <button class="modal-close" id="closeModal" aria-label="Close">&times;</button>
@@ -1213,17 +258,6 @@
   </div>
 </div>
 
-<!-- Mobile Bottom Navigation Bar (visible on smartphones/tablets <= 768px) -->
-<nav class="mobile-bottom-nav" id="mobileBottomNav" aria-label="Mobile Navigation">
-  <button class="mobile-nav-item active" data-page="dashboard"><span>🏠</span><small>Dashboard</small></button>
-  <button class="mobile-nav-item" data-page="map"><span>🗺</span><small>Map &amp; Nav</small></button>
-  <button class="mobile-nav-item" data-page="liveview"><span>📷</span><small>Live View</small></button>
-  <button class="mobile-nav-item" data-page="device"><span>📱</span><small>Device</small></button>
-  <button class="mobile-nav-item" data-page="settings"><span>⚙</span><small>Settings</small></button>
-</nav>
-
-<script src="{{ url_for('static', filename='api.js') }}"></script>
-<script src="{{ url_for('static', filename='offline-db.js') }}"></script>
 <script src="{{ url_for('static', filename='app.js') }}"></script>
 </body>
 </html>

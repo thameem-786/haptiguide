@@ -2,32 +2,3 @@
 __pycache__/
 *.pyc
 .env
-certs/
-*.key
-*.pem
-haptiguide.db
-snapshots/
-
-# Python environments
-.venv/
-venv/
-__pycache__/
-*.pyc
-
-# Private certificates and keys
-certs/
-*.key
-*.pem
-
-# Secrets
-.env
-.env.*
-!.env.example
-
-# Local databases and logs
-*.db
-*.sqlite3
-*.log
-
-# OS files
-.DS_Store
