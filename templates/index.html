@@ -2,8 +2,15 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#14243B">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>HaptiGuide AI — Smart Haptic Navigation</title>
+<link rel="manifest" href="/manifest.json">
+<link rel="icon" type="image/png" sizes="192x192" href="{{ url_for('static', filename='icons/icon-192.png') }}">
+<link rel="apple-touch-icon" href="{{ url_for('static', filename='icons/apple-touch-icon.png') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body>
@@ -35,6 +42,11 @@
       <span class="wifi-icon">📅</span>
       <div><b id="dateText">--</b><small id="timeText">--</small></div>
     </div>
+    <div class="top-card backend-card" id="backendStatusCard">
+      <i class="status-dot online" id="backendDot"></i>
+      <div><b id="backendStatusText">Backend Online</b><small id="networkModeText">Live Mode</small></div>
+    </div>
+    <button type="button" class="pwa-install-btn" id="pwaInstallBtn" hidden>📲 Install App</button>
   </div>
 </header>
 
@@ -594,6 +606,8 @@
         <div class="device-info-row"><span>Online Window</span><span>5 s</span></div>
         <div class="device-info-row"><span>IP Address</span><span id="wifiIpDevice">—</span></div>
         <div class="device-info-row"><span>Last Seen</span><span id="lastSeenDevice">Never</span></div>
+        <div class="device-info-row"><span>Backend Status</span><span id="backendStatusDevice">Checking…</span></div>
+        <div class="device-info-row"><span>Mobile LAN URL</span><span id="mobileLanUrl">—</span></div>
       </div>
     </div><!-- #page-device -->
 
@@ -1147,6 +1161,25 @@
               <span class="setting-label">Reset to Defaults</span>
               <button class="setting-btn danger" id="resetSettingsBtn">Reset</button>
             </div>
+            <div class="setting-divider"></div>
+            <div class="setting-row" style="flex-direction:column;align-items:stretch;gap:6px">
+              <div>
+                <span class="setting-label">Backend Server URL (Mobile / LAN)</span>
+                <span class="setting-sub">Use Ubuntu LAN IP (e.g. http://10.153.149.232:5000), never localhost on phone</span>
+              </div>
+              <div style="display:flex;gap:8px">
+                <input type="url" id="settingBackendUrl" class="lv-input" style="margin-top:0;flex:1" placeholder="Auto (current origin)">
+                <button type="button" class="setting-btn" id="applyBackendUrlBtn">Apply</button>
+              </div>
+            </div>
+            <div class="setting-divider"></div>
+            <div class="setting-row">
+              <div>
+                <span class="setting-label">App Mode (PWA)</span>
+                <span class="setting-sub" id="pwaStatusText">Browser Mode</span>
+              </div>
+              <button type="button" class="setting-btn" id="settingsInstallBtn" hidden>Install</button>
+            </div>
           </div>
         </div>
 
@@ -1168,6 +1201,17 @@
   </div>
 </div>
 
+<!-- Mobile Bottom Navigation Bar (visible on smartphones/tablets <= 768px) -->
+<nav class="mobile-bottom-nav" id="mobileBottomNav" aria-label="Mobile Navigation">
+  <button class="mobile-nav-item active" data-page="dashboard"><span>🏠</span><small>Dashboard</small></button>
+  <button class="mobile-nav-item" data-page="map"><span>🗺</span><small>Map &amp; Nav</small></button>
+  <button class="mobile-nav-item" data-page="liveview"><span>📷</span><small>Live View</small></button>
+  <button class="mobile-nav-item" data-page="device"><span>📱</span><small>Device</small></button>
+  <button class="mobile-nav-item" data-page="settings"><span>⚙</span><small>Settings</small></button>
+</nav>
+
+<script src="{{ url_for('static', filename='api.js') }}"></script>
+<script src="{{ url_for('static', filename='offline-db.js') }}"></script>
 <script src="{{ url_for('static', filename='app.js') }}"></script>
 </body>
 </html>

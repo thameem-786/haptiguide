@@ -320,6 +320,9 @@ function navigateTo(pageKey) {
     btn.classList.toggle("active", isActive);
     if (isActive) positionIndicator(btn);
   });
+  qsa(".mobile-nav-item").forEach(btn => {
+    btn.classList.toggle("active", btn.dataset.page === pageKey);
+  });
 
   const content = qs(".content");
   if (content) content.scrollTo({ top: 0, behavior: settings.animations ? "smooth" : "auto" });
@@ -330,6 +333,7 @@ function navigateTo(pageKey) {
 }
 
 qsa(".nav-item").forEach(btn => btn.addEventListener("click", () => navigateTo(btn.dataset.page)));
+qsa(".mobile-nav-item").forEach(btn => btn.addEventListener("click", () => navigateTo(btn.dataset.page)));
 
 /* ══════════════════════════════════════════════════════════════════════
    4. DESTINATIONS & BACKEND A* ROUTING
@@ -1251,26 +1255,48 @@ function updatePollInterval() {
 
 function initSSE() {
   if (!window.EventSource) return;
-  const es = new EventSource("/api/events");
-  es.addEventListener("navigation_rerouted", e => {
-    const data = JSON.parse(e.data);
-    if (data.route) {
-      activeRoute = data.route;
-      renderMapRoutes(activeRoute, data.navigation?.blocked_route, data.navigation?.alternative_route);
-      updateNavInfoFromRoute(activeRoute);
-      if (settings.obstacleAlert) notify("Dynamic Reroute: Updated A* path active.");
+  let es = null;
+  let retryMs = 2000;
+
+  function connect() {
+    const url = window.HaptiAPI ? window.HaptiAPI.buildUrl("/api/events") : "/api/events";
+    es = new EventSource(url);
+    es.addEventListener("open", () => { retryMs = 2000; });
+    es.addEventListener("navigation_rerouted", e => {
+      const data = JSON.parse(e.data);
+      if (data.route) {
+        activeRoute = data.route;
+        renderMapRoutes(activeRoute, data.navigation?.blocked_route, data.navigation?.alternative_route);
+        updateNavInfoFromRoute(activeRoute);
+        if (settings.obstacleAlert) notify("Dynamic Reroute: Updated A* path active.");
+      }
+    });
+    es.addEventListener("haptic_command_acknowledged", () => {
+      updateHapticAckUI("acknowledged", true);
+      notify("✓ ESP32 acknowledged haptic motor command.");
+    });
+    es.addEventListener("device_disconnected", () => {
+      applyConnectionUI(false);
+      if (settings.disconnectAlert) notify("ESP32 device disconnected.");
+    });
+    es.addEventListener("device_connected", () => {
+      applyConnectionUI(true);
+    });
+    es.addEventListener("error", () => {
+      try { es.close(); } catch { /* ignore */ }
+      setTimeout(connect, retryMs);
+      retryMs = Math.min(20000, Math.round(retryMs * 1.5));
+    });
+  }
+  connect();
+}
+
+if (window.HaptiAPI && window.HaptiAPI.startHealthMonitor) {
+  window.HaptiAPI.startHealthMonitor(netInfo => {
+    if (netInfo.mobile_urls && netInfo.mobile_urls.length) {
+      if ($("mobileLanUrl")) $("mobileLanUrl").textContent = netInfo.mobile_urls.join(" | ");
+      notify(`LAN IP changed — Mobile URL: ${netInfo.mobile_urls[0]}`);
     }
-  });
-  es.addEventListener("haptic_command_acknowledged", e => {
-    updateHapticAckUI("acknowledged", true);
-    notify("✓ ESP32 acknowledged haptic motor command.");
-  });
-  es.addEventListener("device_disconnected", () => {
-    applyConnectionUI(false);
-    if (settings.disconnectAlert) notify("ESP32 device disconnected.");
-  });
-  es.addEventListener("device_connected", () => {
-    applyConnectionUI(true);
   });
 }
 
@@ -1579,3 +1605,162 @@ _visionPollHandle = setInterval(() => {
   if (!document.hidden && currentPage === "liveview") pollVisionAndCamera();
 }, 1000);
 pollVisionAndCamera();
+
+/* ══════════════════════════════════════════════════════════════════════
+   12. MOBILE TOUCH PINCH-ZOOM, OFFLINE SYNC & PWA REGISTRATION
+   ══════════════════════════════════════════════════════════════════════ */
+(function initMobileTouchPinchZoom() {
+  const stage = $("mapStage");
+  if (!stage) return;
+  let pinchStartDist = 0;
+  let pinchStartZoom = 1;
+
+  stage.addEventListener("touchstart", e => {
+    if (e.touches.length === 2) {
+      isPanning = false;
+      const dx = e.touches[0].clientX - e.touches[1].clientX;
+      const dy = e.touches[0].clientY - e.touches[1].clientY;
+      pinchStartDist = Math.hypot(dx, dy) || 1;
+      pinchStartZoom = zoom;
+    }
+  }, { passive: true });
+
+  stage.addEventListener("touchmove", e => {
+    if (e.touches.length === 2 && pinchStartDist > 0) {
+      const dx = e.touches[0].clientX - e.touches[1].clientX;
+      const dy = e.touches[0].clientY - e.touches[1].clientY;
+      const dist = Math.hypot(dx, dy);
+      zoom = Math.max(0.8, Math.min(2.5, +(pinchStartZoom * (dist / pinchStartDist)).toFixed(2)));
+      applyMapTransform();
+    }
+  }, { passive: true });
+
+  stage.addEventListener("touchend", () => { pinchStartDist = 0; }, { passive: true });
+})();
+
+/* Backend Connectivity & Offline Mode UI */
+function updateBackendIndicator(online, errMsg = null) {
+  const dot = $("backendDot");
+  const txt = $("backendStatusText");
+  const sub = $("networkModeText");
+  const dev = $("backendStatusDevice");
+  if (dot) {
+    dot.classList.toggle("online", online);
+    dot.classList.toggle("offline", !online);
+  }
+  if (txt) txt.textContent = online ? "Backend Online" : "Offline Mode";
+  if (sub) sub.textContent = online ? "Live Mode" : (errMsg || "Cached Maps & Settings");
+  if (dev) dev.textContent = online ? "Connected" : `Offline (${errMsg || "Unreachable"})`;
+}
+
+if (window.HaptiAPI) {
+  window.HaptiAPI.onStatusChange(st => updateBackendIndicator(st.online, st.error));
+}
+
+window.addEventListener("offline", () => {
+  updateBackendIndicator(false, "No network connection");
+  notify("Offline Mode: cached floor plans & saved trips remain available.");
+});
+
+window.addEventListener("online", async () => {
+  updateBackendIndicator(true);
+  notify("Network restored — syncing queued data…");
+  if (window.HaptiOffline && window.HaptiAPI) {
+    const synced = await window.HaptiOffline.flushSyncQueue(window.HaptiAPI.apiFetch);
+    if (synced > 0) notify(`Synced ${synced} offline item(s) to server.`);
+  }
+  pollEsp32Telemetry();
+  fetchAndRenderTrips();
+});
+
+/* Custom Backend URL for Mobile LAN / Hotspot */
+if ($("settingBackendUrl") && window.HaptiAPI) {
+  $("settingBackendUrl").value = window.HaptiAPI.getBaseUrl();
+}
+on("applyBackendUrlBtn", "click", () => {
+  if (!window.HaptiAPI) return;
+  const val = $("settingBackendUrl") ? $("settingBackendUrl").value : "";
+  const res = window.HaptiAPI.setBaseUrl(val);
+  if (!res.ok) { notify(res.error); return; }
+  notify(`Backend URL set to ${res.url}`);
+  pollEsp32Telemetry();
+});
+
+/* Fetch Ubuntu PC LAN URL for Mobile Connection Info */
+(function loadNetworkInfo() {
+  const fetchFn = window.HaptiAPI ? window.HaptiAPI.apiFetch : fetch;
+  fetchFn("/api/network-info").then(r => r.json()).then(d => {
+    if (d && d.ok && d.mobile_urls && d.mobile_urls.length && $("mobileLanUrl")) {
+      $("mobileLanUrl").textContent = d.mobile_urls.join(" | ");
+    }
+  }).catch(() => {});
+})();
+
+/* Cache floor metadata & routes in IndexedDB for offline use */
+(function cacheFloorsOffline() {
+  if (!window.HaptiOffline) return;
+  window.addEventListener("load", async () => {
+    if (FLOORS_META) {
+      await window.HaptiOffline.kvSet("floors_meta", FLOORS_META);
+    } else {
+      const cached = await window.HaptiOffline.kvGet("floors_meta");
+      if (cached) FLOORS_META = cached;
+    }
+  });
+})();
+
+/* PWA Installation & Service Worker Registration */
+let _deferredInstallPrompt = null;
+const isStandalone = window.matchMedia && window.matchMedia("(display-mode: standalone)").matches;
+if ($("pwaStatusText")) {
+  $("pwaStatusText").textContent = isStandalone ? "Installed (Standalone App)" : "Browser Mode (Installable)";
+}
+
+window.addEventListener("beforeinstallprompt", e => {
+  e.preventDefault();
+  _deferredInstallPrompt = e;
+  if ($("pwaInstallBtn")) $("pwaInstallBtn").hidden = false;
+  if ($("settingsInstallBtn")) $("settingsInstallBtn").hidden = false;
+});
+
+async function triggerPwaInstall() {
+  if (!_deferredInstallPrompt) {
+    notify("Open Chrome menu (⋮) → Add to Home Screen to install.");
+    return;
+  }
+  _deferredInstallPrompt.prompt();
+  const choice = await _deferredInstallPrompt.userChoice;
+  _deferredInstallPrompt = null;
+  if ($("pwaInstallBtn")) $("pwaInstallBtn").hidden = true;
+  if ($("settingsInstallBtn")) $("settingsInstallBtn").hidden = true;
+  if (choice && choice.outcome === "accepted") {
+    notify("HaptiGuide AI installed!");
+    if ($("pwaStatusText")) $("pwaStatusText").textContent = "Installed (Standalone App)";
+  }
+}
+on("pwaInstallBtn", "click", triggerPwaInstall);
+on("settingsInstallBtn", "click", triggerPwaInstall);
+
+window.addEventListener("appinstalled", () => {
+  if ($("pwaInstallBtn")) $("pwaInstallBtn").hidden = true;
+  if ($("settingsInstallBtn")) $("settingsInstallBtn").hidden = true;
+  if ($("pwaStatusText")) $("pwaStatusText").textContent = "Installed (Standalone App)";
+  notify("HaptiGuide AI installed to Home Screen.");
+});
+
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("/service-worker.js", { scope: "/" }).then(reg => {
+      reg.addEventListener("updatefound", () => {
+        const nw = reg.installing;
+        if (!nw) return;
+        nw.addEventListener("statechange", () => {
+          if (nw.state === "installed" && navigator.serviceWorker.controller) {
+            nw.postMessage({ type: "SKIP_WAITING" });
+            notify("HaptiGuide AI updated to latest version.");
+          }
+        });
+      });
+    }).catch(() => {});
+  });
+}

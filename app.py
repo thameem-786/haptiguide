@@ -2,6 +2,7 @@ import hmac
 import json
 import os
 import queue
+import socket
 import sqlite3
 import threading
 import time
@@ -209,6 +210,63 @@ def healthz():
     return "ok", 200
 
 
+@app.get("/manifest.json")
+def pwa_manifest():
+    return send_from_directory(app.static_folder, "manifest.json", mimetype="application/manifest+json")
+
+
+@app.get("/service-worker.js")
+def pwa_service_worker():
+    resp = send_from_directory(app.static_folder, "service-worker.js", mimetype="application/javascript")
+    resp.headers["Service-Worker-Allowed"] = "/"
+    resp.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+    return resp
+
+
+@app.get("/api/network-info")
+def network_info():
+    ips = set()
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("8.8.8.8", 80))
+        ips.add(s.getsockname()[0])
+        s.close()
+    except Exception:
+        pass
+    try:
+        host_ip = socket.gethostbyname(socket.gethostname())
+        if host_ip and not host_ip.startswith("127."):
+            ips.add(host_ip)
+    except Exception:
+        pass
+    port = int(os.environ.get("PORT", 5000))
+    lan_list = sorted(ips)
+    cert_dir = os.path.join(os.path.dirname(__file__), "certs")
+    has_ssl = (
+        os.environ.get("DISABLE_HTTPS", "") != "1"
+        and os.path.exists(os.path.join(cert_dir, "server.crt"))
+        and os.path.exists(os.path.join(cert_dir, "server.key"))
+    )
+    scheme = "https" if has_ssl else "http"
+    return jsonify({
+        "ok": True,
+        "lan_ips": lan_list,
+        "port": port,
+        "https_enabled": has_ssl,
+        "protocol": scheme,
+        "mobile_urls": [f"{scheme}://{ip}:{port}" for ip in lan_list],
+    })
+
+
+@app.get("/api/ca-cert")
+def download_ca_cert():
+    cert_dir = os.path.join(os.path.dirname(__file__), "certs")
+    ca_path = os.path.join(cert_dir, "haptiguide-rootCA.crt")
+    if not os.path.exists(ca_path):
+        return jsonify({"ok": False, "error": "Local Root CA not generated yet. Run scripts/setup_https.sh"}), 404
+    return send_from_directory(cert_dir, "haptiguide-rootCA.crt", as_attachment=True, mimetype="application/x-x509-ca-cert")
+
+
 @app.get("/<path:name>")
 def root_static(name):
     if os.path.splitext(name)[1].lower() not in STATIC_EXT:
@@ -219,6 +277,14 @@ def root_static(name):
 @app.after_request
 def headers(resp):
     resp.headers["X-Content-Type-Options"] = "nosniff"
+    origin = request.headers.get("Origin", "")
+    if origin and request.path.startswith("/api/"):
+        # Allow same-host / LAN / HTTPS origins for mobile PWA connectivity
+        if origin.startswith(("http://192.168.", "http://10.", "http://172.", "http://localhost", "http://127.0.0.1", "https://")):
+            resp.headers["Access-Control-Allow-Origin"] = origin
+            resp.headers["Access-Control-Allow-Methods"] = "GET, POST, DELETE, OPTIONS"
+            resp.headers["Access-Control-Allow-Headers"] = "Content-Type, X-API-Key"
+            resp.headers["Vary"] = "Origin"
     if request.path.startswith("/api/") and request.path != "/api/events":
         resp.headers["Cache-Control"] = "no-store"
     return resp
@@ -924,4 +990,10 @@ def vision_config():
 
 
 if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)), debug=False)
+    cert_dir = os.path.join(os.path.dirname(__file__), "certs")
+    cert_file = os.environ.get("HAPTIGUIDE_SSL_CERT", os.path.join(cert_dir, "server.crt"))
+    key_file = os.environ.get("HAPTIGUIDE_SSL_KEY", os.path.join(cert_dir, "server.key"))
+    ssl_ctx = None
+    if os.environ.get("DISABLE_HTTPS", "") != "1" and os.path.exists(cert_file) and os.path.exists(key_file):
+        ssl_ctx = (cert_file, key_file)
+    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)), debug=False, ssl_context=ssl_ctx)
