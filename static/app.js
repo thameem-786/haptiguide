@@ -297,7 +297,8 @@ function postHaptic(direction) {
       body: JSON.stringify({direction: espDir})
     }).catch(err => console.warn("Flask haptic queue unavailable:", err));
   }
-  if (esp32Ip) {
+  // Direct LAN HTTP call only when dashboard itself is loaded over HTTP (avoids HTTPS Mixed Content block on Render)
+  if (esp32Ip && window.location.protocol === "http:") {
     const endpoint = espDir === "stop" ? `http://${esp32Ip}/api/stop` : `http://${esp32Ip}/api/command`;
     fetch(endpoint, {
       method: "POST",
@@ -347,7 +348,7 @@ function demoWalkTick(timestamp) {
   if (!demoLastTime) demoLastTime = timestamp;
   const dt = Math.min(0.05, (timestamp - demoLastTime) / 1000);
   demoLastTime = timestamp;
-  demoDistance += DEMO_SPEED_PX_S * dt;
+  demoDistance += (window._demoSpeedOverride || DEMO_SPEED_PX_S) * dt;
   const points = demoRoute.points;
   const total = demoRoute.length;
   if (demoDistance >= total) {
@@ -376,6 +377,7 @@ function demoWalkTick(timestamp) {
     const labels = {straight:"Go Forward", left:"Turn Left", right:"Turn Right"};
     if ($("nextInstruction")) $("nextInstruction").textContent = labels[cue];
     if ($("turnIcon")) $("turnIcon").textContent = cue === "left" ? "↰" : cue === "right" ? "↱" : "↑";
+    speakCue(labels[cue]);
   }
   if ($("remainingDistance")) $("remainingDistance").textContent =
     `Distance Remaining: ${Math.max(0, (total - demoDistance) / PX_PER_METER).toFixed(1)} m`;
@@ -404,6 +406,14 @@ on("startNav", "click", () => {
   demoFrame = requestAnimationFrame(demoWalkTick);
 });
 on("stopNav", "click", () => stopDemoWalk());
+on("resetNav", "click", () => {
+  stopDemoWalk("Navigation reset · ready at start");
+  demoDistance = 0;
+  demoRoute = null;
+  setDemoMarker(START);
+  setDestination(currentDestination, true);
+  notify("Navigation reset to start position.");
+});
 
 on("deviceToggle", "click", () => {
   notify(connected
@@ -442,15 +452,18 @@ document.querySelectorAll(".nav-item").forEach(button => button.addEventListener
   else if (page === "Device Status") scrollTo(".device-panel", "center");
   else if (page === "Trip History") scrollTo(".trip-history-panel", "start");
   else if (page === "User Manual") scrollTo(".manual-panel", "center");
-  else if (page === "Settings") notify("Settings panel is a future integration step.");
+  else if (page === "Settings") {
+    if ($("settingsModal")) $("settingsModal").hidden = false;
+  }
   else window.scrollTo({top:0, behavior:"smooth"});
 }));
 const manualContent = {
-  "How to Wear HaptiGuide":"Wear the device securely with M1 on the left shoulder, M2 below the neck, M3 on the right shoulder, and M4 on the lower back. Confirm the labels before use.",
-  "Understanding Vibrations":"M1 indicates left, M2 indicates forward, M3 indicates right, and M4 indicates the configured rear-side cue. M1+M3 signals an obstacle; M2+M4 signals stairs/attention; all four motors signal a critical blocked path.",
-  "How to Select Destination":"Choose a destination from the dropdown and press Start Navigation. This prototype uses a sample route and does not track a real indoor position.",
-  "Safety Guidelines":"This dashboard is a prototype, not a certified mobility aid. Do not rely on it as your sole means of navigation. Use a familiar route, a companion, and normal mobility aids while testing.",
-  "FAQ":"The connected status, battery, GPS, camera detections, ETA and route are demonstration values. They are not live ESP32, camera or positioning data."
+  "How to Wear HaptiGuide":"Wear the harness securely with M1 (GPIO 25) on the left shoulder, M2 (GPIO 26) below the neck, M3 (GPIO 27) on the right shoulder, and M4 (GPIO 33) on the lower back.",
+  "Understanding Vibrations":"Left turn = M1 pulses 2x (120ms). Right turn = M3 pulses 2x (120ms). Forward = M2 pulses 3x (80ms). Back = M4 pulses 2x (100ms). Stop immediately turns all 4 motors OFF.",
+  "How to Select Destination":"Choose a destination from the dropdown or click any room on the floor plan, then press Start Navigation. Use Stop to pause or Reset to return to the starting position.",
+  "ESP32 & Camera Setup":"Flash haptiguide_esp32_combined.ino to the main ESP32 DevKit V1 and haptiguide_esp32_cam.ino to the ESP32-CAM on the same Wi-Fi. Enter http://<ESP32-CAM-IP>:81/stream in Live Camera View and click Connect.",
+  "Safety Guidelines":"Always pair haptic cues with a white cane or companion support. Use the Stop button or power switch to halt motors immediately at any time.",
+  "FAQ":"Device status, battery, obstacle distance, and camera stream reflect live ESP32 and ESP32-CAM connections over Wi-Fi."
 };
 document.querySelectorAll("[data-manual]").forEach(button => button.addEventListener("click", () => {
   $("modalTitle").textContent = button.dataset.manual;
@@ -577,6 +590,7 @@ async function pollEsp32Telemetry() {
       const pct = Math.max(0, Math.min(100, Number(data.battery)));
       if ($("batteryText")) $("batteryText").textContent = pct + "%";
       if ($("batteryFill")) $("batteryFill").style.width = pct + "%";
+      if ($("batteryCondition")) $("batteryCondition").textContent = pct >= 60 ? "Good" : pct >= 25 ? "Fair" : "Low";
     }
 
     if ($("obstacleMark")) $("obstacleMark").style.display = connected && data.obstacle ? "" : "none";
@@ -586,11 +600,16 @@ async function pollEsp32Telemetry() {
       else setMapStatus("ESP32 connected · live telemetry received");
     }
 
-    const obstacleSmall = _obstacleSmallEl;
-    if (obstacleSmall && connected) {
-      obstacleSmall.textContent = data.obstacle
-        ? (data.distance_cm != null ? "(" + (Number(data.distance_cm) / 100).toFixed(2) + " m)" : "Detected")
-        : "Not Detected";
+    if ($("camObstacleVal")) {
+      $("camObstacleVal").textContent = !connected ? "Offline"
+        : data.obstacle ? "Detected" : "Clear";
+    }
+    if ($("camDistanceVal")) {
+      $("camDistanceVal").textContent = connected && data.distance_cm != null
+        ? Number(data.distance_cm).toFixed(0) + " cm" : "—";
+    }
+    if ($("camUpdatedVal") && connected) {
+      $("camUpdatedVal").textContent = new Date().toLocaleTimeString();
     }
   } catch (error) {
     applyConnectionUI(false);
@@ -614,12 +633,80 @@ document.addEventListener("visibilitychange", () => {
 });
 
 /* ---------------------------------------------------------------------
- * ESP32-CAM Live Stream Controls
+ * ESP32-CAM Live Stream, Snapshot, Fullscreen, Settings & Voice Guidance
  * ------------------------------------------------------------------- */
+let voiceGuidanceOn = true;
+function speakCue(text) {
+  if (!voiceGuidanceOn || !("speechSynthesis" in window) || !text) return;
+  try {
+    window.speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    u.rate = 1.05;
+    window.speechSynthesis.speak(u);
+  } catch { /* ignore */ }
+}
+
+// Direct motor test buttons
+document.querySelectorAll("[data-test-motor]").forEach(btn => {
+  btn.addEventListener("click", () => {
+    const dir = btn.dataset.testMotor;
+    if (!connected && !(esp32Ip && window.location.protocol === "http:")) {
+      notify(`ESP32 is offline — connect ESP32 to Wi-Fi so it receives '${dir}'.`);
+      return;
+    }
+    postHaptic(dir);
+    notify(`Sent '${dir}' command to ESP32` + (dir === "left" || dir === "right" ? " (2x vibration)" : ""));
+  });
+});
+
+// Settings modal & persistence
+const SETTINGS_KEY = "haptiguide_ui_settings";
+function applyUiSettings(cfg) {
+  document.body.classList.toggle("theme-dark", cfg.theme === "dark");
+  voiceGuidanceOn = cfg.voice !== false;
+  if (cfg.esp32Ip) esp32Ip = cfg.esp32Ip;
+  if (typeof DEMO_SPEED_PX_S !== "undefined") {
+    const speeds = {slow: 36, normal: 58, fast: 92};
+    // adjust demo speed if mutable, or store on window
+    window._demoSpeedOverride = speeds[cfg.walkSpeed] || 58;
+  }
+  if ($("settingTheme")) $("settingTheme").value = cfg.theme || "light";
+  if ($("settingVoice")) $("settingVoice").checked = voiceGuidanceOn;
+  if ($("settingWalkSpeed")) $("settingWalkSpeed").value = cfg.walkSpeed || "normal";
+  if ($("settingEsp32Ip")) $("settingEsp32Ip").value = cfg.esp32Ip || "";
+}
+try {
+  const savedCfg = JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}");
+  applyUiSettings(savedCfg);
+} catch { /* ignore */ }
+
+on("closeSettingsModal", "click", () => { $("settingsModal").hidden = true; });
+on("settingsModal", "click", e => { if (e.target.id === "settingsModal") e.currentTarget.hidden = true; });
+on("saveSettingsBtn", "click", () => {
+  const cfg = {
+    theme: $("settingTheme") ? $("settingTheme").value : "light",
+    voice: $("settingVoice") ? $("settingVoice").checked : true,
+    walkSpeed: $("settingWalkSpeed") ? $("settingWalkSpeed").value : "normal",
+    esp32Ip: $("settingEsp32Ip") ? $("settingEsp32Ip").value.trim() : "",
+  };
+  try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(cfg)); } catch { /* ignore */ }
+  applyUiSettings(cfg);
+  $("settingsModal").hidden = true;
+  notify("Settings saved.");
+});
+on("resetSettingsBtn", "click", () => {
+  const def = {theme: "light", voice: true, walkSpeed: "normal", esp32Ip: ""};
+  try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(def)); } catch { /* ignore */ }
+  applyUiSettings(def);
+  notify("Settings reset to defaults.");
+});
+
 (function initEsp32Cam() {
   const urlInput = $("camUrlInput");
   const imgEl = $("esp32CamStream");
+  const offlineEl = $("camOfflineState");
   const tagEl = $("camStatusTag");
+  const streamValEl = $("camStreamVal");
   const CAM_KEY = "haptiguide_esp32_cam_url";
 
   try {
@@ -632,6 +719,8 @@ document.addEventListener("visibilitychange", () => {
       tagEl.textContent = label || (live ? "LIVE" : "OFFLINE");
       tagEl.style.background = live ? "#07813d" : "#3a5069";
     }
+    if (streamValEl) streamValEl.textContent = label || (live ? "Live" : "Disconnected");
+    if (offlineEl) offlineEl.style.display = live ? "none" : "flex";
     if (imgEl) {
       if (live) {
         imgEl.src = "/api/camera/stream?t=" + Date.now();
@@ -676,5 +765,32 @@ document.addEventListener("visibilitychange", () => {
     try { await fetch("/api/camera/stop", {method: "POST"}); } catch { /* ignore */ }
     setCamUI(false, "OFFLINE");
     notify("ESP32-CAM stream stopped.");
+  });
+
+  on("camSnapshotBtn", "click", () => {
+    if (!imgEl || imgEl.style.display === "none" || !imgEl.naturalWidth) {
+      notify("Connect ESP32-CAM before capturing a snapshot.");
+      return;
+    }
+    try {
+      const canvas = document.createElement("canvas");
+      canvas.width = imgEl.naturalWidth;
+      canvas.height = imgEl.naturalHeight;
+      canvas.getContext("2d").drawImage(imgEl, 0, 0);
+      const a = document.createElement("a");
+      a.download = "haptiguide-cam-" + Date.now() + ".png";
+      a.href = canvas.toDataURL("image/png");
+      a.click();
+      notify("Snapshot downloaded.");
+    } catch {
+      notify("Snapshot unavailable for this stream.");
+    }
+  });
+
+  on("camFullscreenBtn", "click", () => {
+    const vp = $("camViewport");
+    if (!vp) return;
+    if (!document.fullscreenElement) vp.requestFullscreen?.();
+    else document.exitFullscreen?.();
   });
 })();

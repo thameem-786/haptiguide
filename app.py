@@ -153,8 +153,8 @@ def next_haptic():
         return jsonify({"ok": False, "error": "Unauthorized"}), 401
     now = datetime.now(timezone.utc).timestamp()
     with _lock:
-        # Discard commands older than 3 seconds; return one command per poll.
-        while _haptic_queue and now - _haptic_queue[0]["created_at"] > 3:
+        # Discard commands older than 5 seconds; return one command per poll.
+        while _haptic_queue and now - _haptic_queue[0]["created_at"] > 5:
             _haptic_queue.pop(0)
         item = _haptic_queue.pop(0) if _haptic_queue else None
     return jsonify({"ok": True, "command": item["direction"] if item else None})

@@ -104,3 +104,60 @@ button:focus-visible,select:focus-visible,.nav-item:focus-visible{outline:2px so
   .trip-row{padding:9px 10px}
   .trip-main b{font-size:12px}
 }
+
+/* =======================================================================
+ * HaptiGuide AI — Reset Button, Clean Live Cam, Motor Test & Animations
+ * ===================================================================== */
+.command-row{grid-template-columns:minmax(220px,1.5fr) minmax(170px,1fr) 108px 108px}
+.reset-button{height:58px;border-radius:10px;font-weight:800;font-size:14px;cursor:pointer;border:1px solid #cbd5e1;color:#14243B;background:rgba(255,255,255,.9);display:flex;align-items:center;justify-content:center;gap:6px;transition:all .22s cubic-bezier(.4,0,.2,1)}
+.reset-button:hover{background:#eff6ff;border-color:#2563EB;color:#2563EB;transform:translateY(-1px)}
+.reset-button:active,.start-button:active,.stop-button:active{transform:scale(.97)}
+
+.device-content{grid-template-columns:1fr 1fr !important}
+.motor-test-bar{display:flex;align-items:center;gap:6px;padding:8px 12px 11px;border-top:1px solid #e7edf4;flex-wrap:wrap}
+.motor-test-bar span{font-size:11px;font-weight:700;color:#526780;margin-right:4px}
+.motor-test-bar button{border:1px solid #cbd8ea;background:#f8fbff;color:#14243B;border-radius:7px;padding:5px 9px;font-size:11px;font-weight:700;cursor:pointer;transition:all .18s ease}
+.motor-test-bar button:hover{background:#2563EB;color:#fff;border-color:#2563EB;transform:translateY(-1px)}
+.motor-test-bar button.stop-mini{border-color:#fca5a5;color:#dc2626;background:#fef2f2}
+.motor-test-bar button.stop-mini:hover{background:#dc2626;color:#fff;border-color:#dc2626}
+
+/* Live ESP32-CAM Viewport (no demo hallway) */
+.cam-controls-bar{display:flex;gap:6px;padding:7px 8px 0;align-items:center}
+.cam-controls-bar input{flex:1;height:30px;border:1px solid #cdd8e6;border-radius:7px;padding:0 9px;font-size:11px;min-width:0;background:#fff}
+.cam-btn{height:30px;padding:0 10px;border:1px solid #d5dfeb;border-radius:7px;background:#fff;color:#14243B;font-size:11px;font-weight:700;cursor:pointer;transition:all .18s ease}
+.cam-btn.primary{border:0;background:#2563EB;color:#fff}
+.cam-btn.primary:hover{background:#1d4ed8}
+.cam-btn:hover:not(.primary){background:#f1f5f9}
+.cam-live-viewport{position:relative;overflow:hidden;border-radius:10px;min-height:190px;background:linear-gradient(145deg,#0d1b2e,#14243B);display:grid;place-items:center}
+.cam-live-viewport img{width:100%;height:100%;object-fit:cover;display:block}
+.cam-offline-state{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:16px;text-align:center;color:#cbd5e1}
+.cam-offline-icon{font-size:32px;opacity:.75}
+.cam-offline-state b{font-size:13px;color:#fff}
+.cam-offline-state small{font-size:11px;color:#94a3b8}
+
+/* Glassmorphism & Smooth Animations */
+.panel{backdrop-filter:blur(10px);animation:cardFadeIn .35s cubic-bezier(.4,0,.2,1) both}
+.modal{animation:modalPop .24s cubic-bezier(.4,0,.2,1) both}
+.nav-item{transition:background .2s ease,transform .15s ease,box-shadow .2s ease}
+.nav-item:hover:not(.active){transform:translateX(3px)}
+.status-dot{transition:background .3s ease,box-shadow .3s ease}
+@keyframes cardFadeIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
+@keyframes modalPop{from{opacity:0;transform:scale(.95) translateY(10px)}to{opacity:1;transform:scale(1) translateY(0)}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important}}
+
+/* Settings Modal */
+.settings-modal-body{display:flex;flex-direction:column;gap:12px;margin-top:8px}
+.setting-item{display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:13px;font-weight:600;color:#1e293b}
+.setting-item select{height:34px;border:1px solid #cbd5e1;border-radius:8px;padding:0 10px;font-size:12px;background:#fff}
+
+/* Dark Navy Theme */
+body.theme-dark{background:#091322;color:#f1f5f9}
+body.theme-dark .panel,body.theme-dark .modal,body.theme-dark .detected-list{background:rgba(20,36,59,.88);border-color:rgba(148,163,184,.2);color:#f1f5f9}
+body.theme-dark .section-heading,body.theme-dark .detected-list>b{background:rgba(13,27,46,.85);border-color:rgba(148,163,184,.18);color:#f8fafc}
+body.theme-dark .destination-picker select,body.theme-dark .manual-links button,body.theme-dark .reset-button,body.theme-dark .cam-btn:not(.primary),body.theme-dark .cam-controls-bar input,body.theme-dark .motor-test-bar button:not(.stop-mini),body.theme-dark .setting-item select,body.theme-dark #settingEsp32Ip{background:#0f1d32;color:#f1f5f9;border-color:rgba(148,163,184,.28)}
+body.theme-dark .setting-item,body.theme-dark .trip-main b,body.theme-dark .modal h2{color:#f8fafc}
+body.theme-dark .trip-main small,body.theme-dark .modal p,body.theme-dark .next-turn span,body.theme-dark .eta-info span{color:#cbd5e1}
+body.theme-dark .map-footer{background:#0f1d32;color:#94a3b8}
+
+@media(max-width:900px){.command-row{grid-template-columns:1fr 1fr 1fr}.destination-picker{grid-column:1/-1}}
+@media(max-width:560px){.command-row{grid-template-columns:1fr 84px 84px}}

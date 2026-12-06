@@ -44,7 +44,6 @@
     <button class="nav-item" data-page="Trip History"><span>&#128337;</span>Trip History</button>
     <button class="nav-item" data-page="User Manual"><span>&#128214;</span>User Manual</button>
     <button class="nav-item" data-page="Settings"><span>&#9881;</span>Settings</button>
-    <div class="sidebar-bottom"><i class="tiny-dot"></i> Prototype &middot; not a certified mobility aid</div>
   </nav>
 
   <main class="content">
@@ -70,6 +69,7 @@
       </label>
       <button class="start-button" id="startNav"><span>&#9654;</span>Start Navigation</button>
       <button class="stop-button" id="stopNav"><span>&#9632;</span>Stop</button>
+      <button class="reset-button" id="resetNav" type="button"><span>&#8634;</span>Reset</button>
     </section>
 
     <div class="main-grid">
@@ -173,29 +173,28 @@
           <div class="dark-panel-heading"><span>&#128247;</span> Live Camera View
             <span class="demo-tag" id="camStatusTag" style="background:#3a5069">OFFLINE</span>
           </div>
-          <div style="display:flex;gap:6px;padding:6px 7px 0;align-items:center">
-            <input type="url" id="camUrlInput" placeholder="http://ESP32-CAM-IP:81/stream" style="flex:1;height:28px;border:1px solid #cdd8e6;border-radius:6px;padding:0 8px;font-size:11px;min-width:0">
-            <button type="button" id="camConnectBtn" style="height:28px;padding:0 10px;border:0;border-radius:6px;background:#2165ed;color:#fff;font-size:11px;font-weight:700;cursor:pointer">Connect</button>
-            <button type="button" id="camStopBtn" style="height:28px;padding:0 8px;border:1px solid #d5dfeb;border-radius:6px;background:#fff;color:#334966;font-size:11px;font-weight:700;cursor:pointer">Stop</button>
+          <div class="cam-controls-bar">
+            <input type="url" id="camUrlInput" placeholder="http://ESP32-CAM-IP:81/stream">
+            <button type="button" id="camConnectBtn" class="cam-btn primary">Connect</button>
+            <button type="button" id="camStopBtn" class="cam-btn">Stop</button>
+            <button type="button" id="camSnapshotBtn" class="cam-btn" title="Capture Snapshot">&#128248;</button>
+            <button type="button" id="camFullscreenBtn" class="cam-btn" title="Fullscreen">&#x26F6;</button>
           </div>
           <div class="camera-content">
-            <div class="camera-scene">
-              <img id="esp32CamStream" alt="ESP32-CAM Live Stream" style="display:none;position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:3;border-radius:8px">
-              <div class="hall ceiling"></div>
-              <div class="hall-floor"></div>
-              <div class="hall-left"></div>
-              <div class="hall-right"></div>
-              <div class="hall-door door-one"></div>
-              <div class="hall-door door-two"></div>
-              <div class="plant"><i></i><b></b></div>
-              <div class="detect-box"><span>Plant</span></div>
+            <div class="cam-live-viewport" id="camViewport">
+              <img id="esp32CamStream" alt="ESP32-CAM Live Stream" crossorigin="anonymous" style="display:none">
+              <div class="cam-offline-state" id="camOfflineState">
+                <span class="cam-offline-icon">&#128247;</span>
+                <b>ESP32-CAM Offline</b>
+                <small>Enter your ESP32-CAM URL above and click Connect</small>
+              </div>
             </div>
             <div class="detected-list">
-              <b>Detected Objects</b>
-              <div><span class="object-icon person-icon">&#9888;</span><span><span>Obstacle (ESP32)</span><small>Not Detected</small></span></div>
-              <div><span class="object-icon plant-icon">&#127807;</span><span><span>Plant</span><small>(demo)</small></span></div>
-              <div><span class="object-icon door-icon">&#128682;</span><span><span>Door</span><small>(demo)</small></span></div>
-              <div><span class="object-icon stairs-icon">&#129489;</span><span><span>Person</span><small>(demo)</small></span></div>
+              <b>Live Telemetry</b>
+              <div><span class="object-icon person-icon">&#9888;</span><span><span>Obstacle (ESP32)</span><small id="camObstacleVal">Not Detected</small></span></div>
+              <div><span class="object-icon door-icon">&#128207;</span><span><span>Distance</span><small id="camDistanceVal">&mdash;</small></span></div>
+              <div><span class="object-icon plant-icon">&#128246;</span><span><span>Stream Status</span><small id="camStreamVal">Disconnected</small></span></div>
+              <div><span class="object-icon stairs-icon">&#128337;</span><span><span>Last Update</span><small id="camUpdatedVal">&mdash;</small></span></div>
             </div>
           </div>
         </section>
@@ -208,11 +207,9 @@
             <div class="device-stat">
               <span class="stat-icon green-icon">&#128267;</span>
               <div><small>Battery</small><b id="batteryText">Unknown</b>
-                <div class="battery-bar"><i id="batteryFill" style="width:0%"></i></div></div>
-            </div>
-            <div class="device-stat gps-stat">
-              <span class="stat-icon teal-icon">&#128205;</span>
-              <div><small>GPS</small><b>Demo</b><small>Not connected</small></div>
+                <div class="battery-bar"><i id="batteryFill" style="width:0%"></i></div>
+                <small id="batteryCondition" style="margin-top:4px">Awaiting data</small>
+              </div>
             </div>
             <div class="device-stat haptiguide-stat">
               <span class="stat-icon green-icon">&#128251;</span>
@@ -222,6 +219,14 @@
                 <div class="led-line"><i id="ledDot" style="background:#e23b4b"></i><b id="ledText">Red (Disconnected)</b></div>
               </div>
             </div>
+          </div>
+          <div class="motor-test-bar">
+            <span>Motor Test:</span>
+            <button type="button" data-test-motor="left">Left 2&times;</button>
+            <button type="button" data-test-motor="forward">Fwd 3&times;</button>
+            <button type="button" data-test-motor="right">Right 2&times;</button>
+            <button type="button" data-test-motor="back">Back 2&times;</button>
+            <button type="button" class="stop-mini" data-test-motor="stop">Stop</button>
           </div>
         </section>
 
@@ -246,13 +251,13 @@
           <button data-manual="How to Wear HaptiGuide"><span>&#128085;</span>How to Wear HaptiGuide<b>&rsaquo;</b></button>
           <button data-manual="Understanding Vibrations"><span>&#128243;</span>Understanding Vibrations<b>&rsaquo;</b></button>
           <button data-manual="How to Select Destination"><span>&#128205;</span>How to Select Destination<b>&rsaquo;</b></button>
+          <button data-manual="ESP32 & Camera Setup"><span>&#128225;</span>ESP32 &amp; Camera Setup<b>&rsaquo;</b></button>
           <button data-manual="Safety Guidelines"><span>&#128737;</span>Safety Guidelines<b>&rsaquo;</b></button>
-          <button data-manual="FAQ"><span>?</span>FAQ<b>&rsaquo;</b></button>
+          <button data-manual="FAQ"><span>?</span>Troubleshooting &amp; FAQ<b>&rsaquo;</b></button>
         </div>
       </section>
     </div>
 
-    <footer>HaptiGuide prototype &middot; MCET ECE &middot; Not a certified mobility aid</footer>
   </main>
 </div>
 
@@ -263,6 +268,42 @@
     <button class="modal-close" id="closeModal" aria-label="Close">&times;</button>
     <h2 id="modalTitle"></h2>
     <p id="modalBody"></p>
+  </div>
+</div>
+
+<div class="modal-backdrop" id="settingsModal" hidden>
+  <div class="modal">
+    <button class="modal-close" id="closeSettingsModal" aria-label="Close">&times;</button>
+    <h2>&#9881; HaptiGuide Settings</h2>
+    <div class="settings-modal-body">
+      <label class="setting-item">
+        <span>Theme</span>
+        <select id="settingTheme">
+          <option value="light">Light Glass</option>
+          <option value="dark">Dark Navy</option>
+        </select>
+      </label>
+      <label class="setting-item">
+        <span>Voice Guidance (Spoken Turns)</span>
+        <label class="switch"><input type="checkbox" id="settingVoice" checked><span></span></label>
+      </label>
+      <label class="setting-item">
+        <span>Navigation Speed</span>
+        <select id="settingWalkSpeed">
+          <option value="slow">Slow (0.6&times;)</option>
+          <option value="normal" selected>Normal (1&times;)</option>
+          <option value="fast">Fast (1.6&times;)</option>
+        </select>
+      </label>
+      <label class="setting-item" style="flex-direction:column;align-items:stretch;gap:6px">
+        <span>ESP32 Direct IP (Optional Override)</span>
+        <input type="text" id="settingEsp32Ip" placeholder="Auto from telemetry (e.g. 192.168.1.50)" style="height:34px;border:1px solid #cbd5e1;border-radius:8px;padding:0 10px;font-size:12px">
+      </label>
+      <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:8px">
+        <button type="button" id="resetSettingsBtn" class="cam-btn">Reset Defaults</button>
+        <button type="button" id="saveSettingsBtn" class="cam-btn primary">Save</button>
+      </div>
+    </div>
   </div>
 </div>
 
