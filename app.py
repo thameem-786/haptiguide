@@ -1,9 +1,11 @@
 import hmac
 import os
 import threading
+import urllib.parse
+import urllib.request
 from datetime import datetime, timezone
 
-from flask import Flask, abort, jsonify, render_template, request, send_from_directory
+from flask import Flask, Response, abort, jsonify, render_template, request, send_from_directory, stream_with_context
 
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 4 * 1024  # telemetry bodies are tiny; reject anything larger
@@ -23,7 +25,15 @@ latest_data = {
 }
 last_seen = None
 _haptic_queue = []
-_HAPTIC_DIRECTIONS = {"left", "straight", "right", "back", "stop"}
+_HAPTIC_DIRECTIONS = {"left", "straight", "forward", "right", "back", "stop"}
+
+_cam_lock = threading.Lock()
+_cam_state = {
+    "url": os.environ.get("ESP32_CAM_URL", "").strip(),
+    "running": False,
+    "connected": False,
+    "last_error": None,
+}
 
 STATIC_EXT = {".js", ".css", ".png", ".jpg", ".jpeg", ".svg", ".ico", ".webp"}
 
@@ -123,11 +133,15 @@ def queue_haptic():
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
         return jsonify({"ok": False, "error": "Send a JSON object"}), 400
-    direction = data.get("direction")
+    direction = str(data.get("direction", "")).strip().lower()
     if direction not in _HAPTIC_DIRECTIONS:
         return jsonify({"ok": False, "error": "Invalid direction"}), 400
+    if direction == "straight":
+        direction = "forward"
     now = datetime.now(timezone.utc)
     with _lock:
+        if direction == "stop":
+            _haptic_queue.clear()
         _haptic_queue.append({"direction": direction, "created_at": now.timestamp()})
         del _haptic_queue[:-8]
     return jsonify({"ok": True, "queued": direction})
@@ -144,6 +158,90 @@ def next_haptic():
             _haptic_queue.pop(0)
         item = _haptic_queue.pop(0) if _haptic_queue else None
     return jsonify({"ok": True, "command": item["direction"] if item else None})
+
+
+# ── ESP32-CAM Live Stream Integration ──────────────────────────────────────
+def _valid_cam_url(url: str) -> bool:
+    p = urllib.parse.urlparse(url.strip())
+    return p.scheme in ("http", "https") and bool(p.hostname)
+
+
+@app.get("/api/camera/status")
+def camera_status():
+    with _cam_lock:
+        return jsonify({"ok": True, **_cam_state})
+
+
+@app.post("/api/camera/start")
+def camera_start():
+    data = request.get_json(silent=True) or {}
+    url = str(data.get("url") or "").strip()
+    with _cam_lock:
+        if url:
+            if not _valid_cam_url(url):
+                return jsonify({"ok": False, "error": "Invalid ESP32-CAM URL (use http://<IP>:81/stream)"}), 400
+            _cam_state["url"] = url
+        if not _cam_state["url"]:
+            return jsonify({"ok": False, "error": "Enter ESP32-CAM stream URL first"}), 400
+        _cam_state["running"] = True
+        _cam_state["last_error"] = None
+        snap = dict(_cam_state)
+    return jsonify({"ok": True, "camera": snap})
+
+
+@app.post("/api/camera/stop")
+def camera_stop():
+    with _cam_lock:
+        _cam_state["running"] = False
+        _cam_state["connected"] = False
+        snap = dict(_cam_state)
+    return jsonify({"ok": True, "camera": snap})
+
+
+@app.get("/api/camera/stream")
+def camera_stream():
+    with _cam_lock:
+        url = _cam_state["url"]
+        running = _cam_state["running"]
+    if not running or not url:
+        return jsonify({"ok": False, "error": "Camera stream not started"}), 503
+
+    def proxy_mjpeg():
+        try:
+            req = urllib.request.Request(url)
+            with urllib.request.urlopen(req, timeout=8) as resp:
+                with _cam_lock:
+                    _cam_state["connected"] = True
+                    _cam_state["last_error"] = None
+                buf = bytearray()
+                while True:
+                    with _cam_lock:
+                        if not _cam_state["running"]:
+                            break
+                    chunk = resp.read(8192)
+                    if not chunk:
+                        break
+                    buf.extend(chunk)
+                    while True:
+                        s = buf.find(b"\xff\xd8")
+                        e = buf.find(b"\xff\xd9", s + 2) if s != -1 else -1
+                        if s == -1 or e == -1:
+                            if len(buf) > 512 * 1024:
+                                buf.clear()
+                            break
+                        jpg = bytes(buf[s : e + 2])
+                        del buf[: e + 2]
+                        yield b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + jpg + b"\r\n"
+        except Exception as exc:
+            with _cam_lock:
+                _cam_state["connected"] = False
+                _cam_state["last_error"] = str(exc)
+
+    return Response(
+        stream_with_context(proxy_mjpeg()),
+        mimetype="multipart/x-mixed-replace; boundary=frame",
+        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+    )
 
 
 if __name__ == "__main__":

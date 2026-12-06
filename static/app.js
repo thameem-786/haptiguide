@@ -285,14 +285,26 @@ document.querySelectorAll("#roomClickTargets [data-destination]").forEach(el => 
     setDestination(key);
   });
 });
+let esp32Ip = null;
+
 function postHaptic(direction) {
   if (!hapticsOn) return;
-  if (!connected) return; // simulation still runs; haptics wait for device connection
-  fetch("/api/haptic", {
-    method: "POST",
-    headers: {"Content-Type": "application/json"},
-    body: JSON.stringify({direction})
-  }).catch(err => console.warn("Haptic command unavailable:", err));
+  const espDir = direction === "straight" ? "forward" : direction;
+  if (connected) {
+    fetch("/api/haptic", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({direction: espDir})
+    }).catch(err => console.warn("Flask haptic queue unavailable:", err));
+  }
+  if (esp32Ip) {
+    const endpoint = espDir === "stop" ? `http://${esp32Ip}/api/stop` : `http://${esp32Ip}/api/command`;
+    fetch(endpoint, {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({direction: espDir})
+    }).catch(err => console.warn("Direct ESP32 command unavailable:", err));
+  }
 }
 function setDemoMarker(point) {
   const marker = $("userMarker");
@@ -556,7 +568,10 @@ async function pollEsp32Telemetry() {
     const data = await response.json();
     applyConnectionUI(Boolean(data.connected));
 
-    if ($("wifiIp") && data.wifi_ip) $("wifiIp").textContent = data.wifi_ip;
+    if ($("wifiIp") && data.wifi_ip) {
+      $("wifiIp").textContent = data.wifi_ip;
+      esp32Ip = data.wifi_ip;
+    }
 
     if (data.battery !== null && data.battery !== undefined && !Number.isNaN(Number(data.battery))) {
       const pct = Math.max(0, Math.min(100, Number(data.battery)));
@@ -597,3 +612,69 @@ document.addEventListener("visibilitychange", () => {
     pollHandle = setInterval(pollEsp32Telemetry, 1500);
   }
 });
+
+/* ---------------------------------------------------------------------
+ * ESP32-CAM Live Stream Controls
+ * ------------------------------------------------------------------- */
+(function initEsp32Cam() {
+  const urlInput = $("camUrlInput");
+  const imgEl = $("esp32CamStream");
+  const tagEl = $("camStatusTag");
+  const CAM_KEY = "haptiguide_esp32_cam_url";
+
+  try {
+    const saved = localStorage.getItem(CAM_KEY);
+    if (saved && urlInput) urlInput.value = saved;
+  } catch { /* ignore */ }
+
+  function setCamUI(live, label) {
+    if (tagEl) {
+      tagEl.textContent = label || (live ? "LIVE" : "OFFLINE");
+      tagEl.style.background = live ? "#07813d" : "#3a5069";
+    }
+    if (imgEl) {
+      if (live) {
+        imgEl.src = "/api/camera/stream?t=" + Date.now();
+        imgEl.style.display = "block";
+      } else {
+        imgEl.removeAttribute("src");
+        imgEl.style.display = "none";
+      }
+    }
+  }
+
+  if (imgEl) {
+    imgEl.addEventListener("error", () => {
+      setCamUI(false, "DISCONNECTED");
+      notify("ESP32-CAM stream disconnected. Check camera IP and Wi-Fi.");
+    });
+  }
+
+  on("camConnectBtn", "click", async () => {
+    const url = urlInput ? urlInput.value.trim() : "";
+    if (!url) { notify("Enter ESP32-CAM stream URL (e.g. http://192.168.1.90:81/stream)."); return; }
+    try { localStorage.setItem(CAM_KEY, url); } catch { /* ignore */ }
+    try {
+      const res = await fetch("/api/camera/start", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({url})
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        notify(data.error || "Could not start ESP32-CAM stream.");
+        return;
+      }
+      setCamUI(true, "LIVE");
+      notify("ESP32-CAM live stream connected.");
+    } catch (err) {
+      notify("Camera start failed: " + err.message);
+    }
+  });
+
+  on("camStopBtn", "click", async () => {
+    try { await fetch("/api/camera/stop", {method: "POST"}); } catch { /* ignore */ }
+    setCamUI(false, "OFFLINE");
+    notify("ESP32-CAM stream stopped.");
+  });
+})();
